@@ -1,0 +1,402 @@
+---
+title: "Proyecto"
+author: "Guillermo Soria - Carolina Fagundez"
+format:   
+  html:
+    toc: true
+    code-fold: true
+    code-tools: true
+execute:
+  warning: false
+  message: false
+---
+
+```{r}
+library(tidyverse)
+library(gt)
+library(plotly)
+
+```
+
+## Analisis Exploratorio
+
+```{r}
+# Carga de datos
+datos <- read.csv("mx.csv")
+
+# Estructura
+str(datos)
+head(datos)
+
+# Control de calidad
+colSums(is.na(datos))
+sum(duplicated(datos$edad))
+range(datos$edad)
+
+```
+
+#### Estadísticos descriptivos
+
+```{r}
+
+datos |>
+  summarise(
+    Minimo = min(h),
+    Q1 = quantile(h, 0.25),
+    Mediana = median(h),
+    Media = mean(h),
+    Q3 = quantile(h, 0.75),
+    Maximo = max(h),
+    Desvio = sd(h)
+  ) |>
+  gt() |>
+  tab_header(title = "Resumen descriptivo de la mortalidad") |>
+  fmt_number(columns = everything(), decimals = 5)
+
+```
+
+#### Mortalidad según la edad
+
+```{r}
+
+ggplot(datos, aes(x = edad, y = h)) +
+  geom_line(color = "#21618C", linewidth = 0.8) +
+  geom_point(color = "#21618C", size = 1.2) +
+  labs(
+    title = "Mortalidad según la edad",
+    subtitle = "Edades de 0 a 100 años",
+    x = "Edad",
+    y = "Valor de h",
+    caption = "Fuente: mx.csv, datos proporcionados por el curso."
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+#| fig-height: 5
+
+
+datos_grafico <- datos[order(datos$edad), ]
+
+plot_ly(
+  data = datos_grafico,
+  x = ~edad,
+  y = ~h,
+  type = "scatter",
+  mode = "lines+markers",
+  line = list(color = "#175C85", width = 2.5),
+  marker = list(color = "#175C85", size = 4),
+  hovertemplate = paste0(
+    "<b>Edad:</b> %{x} años<br>",
+    "<b>Valor de h:</b> %{y:.5g}",
+    "<extra></extra>"
+  )
+) |>
+  layout(
+    title = list(
+      text = "<b>Mortalidad según la edad</b>",
+      x = 0,
+      xanchor = "left"
+    ),
+    xaxis = list(
+      title = "Edad (años)",
+      tick0 = 0,
+      dtick = 10,
+      showgrid = FALSE,
+      zeroline = FALSE
+    ),
+    yaxis = list(
+      title = "Valor de h",
+      gridcolor = "#E5EBF0",
+      zeroline = FALSE
+    ),
+    font = list(family = "Arial, sans-serif", color = "#253746", size = 14),
+    paper_bgcolor = "#FFFFFF",
+    plot_bgcolor = "#FFFFFF",
+    margin = list(l = 75, r = 25, t = 65, b = 95),
+    annotations = list(
+      list(
+        text = "Fuente: mx.csv, datos proporcionados por el curso.",
+        x = 0, y = 0,
+        xref = "paper", yref = "paper",
+        xanchor = "left", yanchor = "top",
+        yshift = -60,
+        showarrow = FALSE,
+        font = list(size = 11, color = "#64748B")
+      )
+    )
+  ) |>
+  config(displayModeBar = FALSE)
+```
+
+```{r}
+plot_ly(
+  data = datos_grafico,
+  x = ~edad,
+  y = ~h,
+  type = "scatter"
+) |>
+  add_lines(
+    line = list(color = "#94A3B8", width = 1.5),
+    hoverinfo = "skip",
+    showlegend = FALSE
+  ) |>
+  add_markers(
+    marker = list(
+      size = 7,
+      color = ~edad,
+      colorscale = "Viridis",
+      reversescale = TRUE,
+      cmin = 0,
+      cmax = 100,
+      showscale = FALSE
+    ),
+    hovertemplate = paste0(
+      "<b>Edad:</b> %{x} años<br>",
+      "<b>Valor de h:</b> %{y:.5g}",
+      "<extra></extra>"
+    ),
+    showlegend = FALSE
+  ) |>
+  layout(
+    title = list(
+      text = "<b>Mortalidad según la edad</b>",
+      x = 0,
+      xanchor = "left"
+    ),
+    xaxis = list(
+      title = "Edad (años)",
+      tick0 = 0,
+      dtick = 10,
+      showgrid = FALSE,
+      zeroline = FALSE
+    ),
+    yaxis = list(
+      title = "Valor de h",
+      gridcolor = "#E5EBF0",
+      zeroline = FALSE
+    ),
+    font = list(family = "Arial, sans-serif", color = "#253746", size = 14),
+    paper_bgcolor = "#FFFFFF",
+    plot_bgcolor = "#FFFFFF",
+    margin = list(l = 75, r = 25, t = 65, b = 95),
+    annotations = list(
+      list(
+        text = "Fuente: mx.csv, datos proporcionados por el curso.",
+        x = 0, y = 0,
+        xref = "paper", yref = "paper",
+        xanchor = "left", yanchor = "top",
+        yshift = -60,
+        showarrow = FALSE,
+        font = list(size = 11, color = "#64748B")
+      )
+    )
+  ) |>
+  config(displayModeBar = FALSE)
+```
+
+#### Representación en escala logarítmica
+
+Dado que los valores de mortalidad varían considerablemente entre edades, conviene complementar el gráfico anterior con una escala logarítmica.
+
+```{r}
+
+ggplot(datos, aes(x = edad, y = h)) +
+  geom_line(color = "#21618C", linewidth = 0.8) +
+  scale_y_log10() +
+  labs(
+    title = "Mortalidad según la edad",
+    subtitle = "Escala logarítmica",
+    x = "Edad",
+    y = "Valor de h (escala log10)",
+    caption = "Fuente: mx.csv, datos proporcionados por el curso."
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+#| fig-height: 5
+
+library(plotly)
+
+datos_log <- datos[order(datos$edad), ]
+datos_log$h_log <- ifelse(
+  is.finite(datos_log$h) & datos_log$h > 0,
+  datos_log$h,
+  NA_real_
+)
+
+plot_ly(
+  data = datos_log,
+  x = ~edad,
+  y = ~h_log,
+  type = "scatter",
+  showlegend = FALSE
+) |>
+  add_lines(
+    line = list(color = "#94A3B8", width = 1.5),
+    connectgaps = FALSE,
+    hoverinfo = "skip"
+  ) |>
+  add_markers(
+    marker = list(
+      size = 6,
+      color = datos_log$edad,
+      colorscale = "Viridis",
+      reversescale = TRUE,
+      cmin = 0,
+      cmax = 100,
+      showscale = FALSE
+    ),
+    hovertemplate = paste0(
+      "<b>Edad:</b> %{x} años<br>",
+      "<b>Valor de h:</b> %{y:.5g}",
+      "<extra></extra>"
+    )
+  ) |>
+  layout(
+    title = list(
+      text = "<b>Mortalidad según la edad</b><br><sup>Escala logarítmica</sup>",
+      x = 0,
+      xanchor = "left"
+    ),
+    xaxis = list(
+      title = "Edad (años)",
+      tick0 = 0,
+      dtick = 10,
+      showgrid = FALSE
+    ),
+    yaxis = list(
+      title = "Valor de h (escala log₁₀)",
+      type = "log",
+      gridcolor = "#E5EBF0"
+    ),
+    font = list(family = "Arial, sans-serif", color = "#253746", size = 14),
+    paper_bgcolor = "#FFFFFF",
+    plot_bgcolor = "#FFFFFF",
+    margin = list(l = 80, r = 25, t = 75, b = 95),
+    annotations = list(
+      list(
+        text = "Fuente: mx.csv, datos proporcionados por el curso.",
+        x = 0, y = 0,
+        xref = "paper", yref = "paper",
+        xanchor = "left", yanchor = "top",
+        yshift = -60,
+        showarrow = FALSE,
+        font = list(size = 11, color = "#64748B")
+      )
+    )
+  ) |>
+  config(displayModeBar = FALSE)
+```
+
+#### Variación entre edades consecutivas
+
+Finalmente, calcularía las diferencias entre los valores observados en edades sucesivas: $\Delta h_x = h_{x + 1} - h_x$
+
+```{r}
+
+datos_dif <- datos |>
+  arrange(edad) |>
+  mutate(
+    diferencia = h - lag(h)
+  )
+
+ggplot(datos_dif, aes(x = edad, y = diferencia)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_line(color = "#21618C") +
+  labs(
+    title = "Variación de la mortalidad entre edades consecutivas",
+    x = "Edad",
+    y = "Diferencia de h",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+#| fig-height: 5
+
+library(dplyr)
+library(plotly)
+
+datos_dif <- datos |>
+  arrange(edad) |>
+  mutate(
+    edad_anterior = lag(edad),
+    diferencia = h - lag(h)
+  )
+
+plot_ly(
+  data = datos_dif,
+  x = ~edad,
+  y = ~diferencia,
+  type = "scatter",
+  showlegend = FALSE
+) |>
+  add_lines(
+    line = list(color = "#94A3B8", width = 1.5),
+    hoverinfo = "skip"
+  ) |>
+  add_markers(
+    customdata = ~edad_anterior,
+    marker = list(
+      size = 6,
+      color = datos_dif$edad,
+      colorscale = "Viridis",
+      reversescale = TRUE,
+      cmin = 0,
+      cmax = 100,
+      showscale = FALSE
+    ),
+    hovertemplate = paste0(
+      "<b>De %{customdata} a %{x} años</b><br>",
+      "Diferencia de h: %{y:+.5g}",
+      "<extra></extra>"
+    )
+  ) |>
+  layout(
+    title = list(
+      text = "<b>Variación de la mortalidad entre edades consecutivas</b>",
+      x = 0,
+      xanchor = "left"
+    ),
+    xaxis = list(
+      title = "Edad (años)",
+      tick0 = 0,
+      dtick = 10,
+      showgrid = FALSE
+    ),
+    yaxis = list(
+      title = "Diferencia de h",
+      gridcolor = "#E5EBF0",
+      zeroline = FALSE
+    ),
+    shapes = list(
+      list(
+        type = "line",
+        xref = "paper", x0 = 0, x1 = 1,
+        yref = "y", y0 = 0, y1 = 0,
+        layer = "below",
+        line = list(color = "#64748B", width = 1.5, dash = "dot")
+      )
+    ),
+    font = list(family = "Arial, sans-serif", color = "#253746", size = 14),
+    margin = list(l = 80, r = 25, t = 65, b = 95),
+    annotations = list(
+      list(
+        text = "Fuente: elaboración propia a partir de mx.csv.",
+        xref = "paper", yref = "paper",
+        x = 0, y = 0,
+        xanchor = "left", yanchor = "top",
+        yshift = -60,
+        showarrow = FALSE,
+        font = list(size = 11, color = "#64748B")
+      )
+    )
+  ) |>
+  config(displayModeBar = FALSE)
+```
