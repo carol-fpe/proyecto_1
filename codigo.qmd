@@ -55,6 +55,10 @@ datos |>
 
 ```
 
+La distribución de los valores de mortalidad presenta una marcada asimetría positiva, reflejada en la diferencia entre la media (0,06352) y la mediana (0,00775). El 50 % central de las observaciones se encuentra entre 0,00389 y 0,04517, mientras que el valor máximo alcanza 0,71231. La elevada dispersión de los datos, con un desvío estándar de 0,13482, refleja la heterogeneidad de la mortalidad entre las distintas edades.
+
+Estos estadísticos describen los valores de mortalidad asignando el mismo peso a cada edad, por lo que no deben interpretarse como indicadores de mortalidad promedio de la población.
+
 #### Mortalidad según la edad
 
 ```{r}
@@ -196,6 +200,8 @@ plot_ly(
   config(displayModeBar = FALSE)
 ```
 
+Se observa que la mortalidad no se comporta de la misma forma a lo largo del ciclo de la vida. Se observa una mortalidad elevada al nacimiento, seguida de una rápida disminución durante los primeros años de vida. Posteriormente, los valores se mantienen relativamente bajos durante la juventud y buena parte de la adultez, para luego experimentar un crecimeinto pronunciado hacia las edades avanzadas.
+
 #### Representación en escala logarítmica
 
 Dado que los valores de mortalidad varían considerablemente entre edades, conviene complementar el gráfico anterior con una escala logarítmica.
@@ -291,6 +297,8 @@ plot_ly(
   ) |>
   config(displayModeBar = FALSE)
 ```
+
+Con la variación de escala se pueden observar patrones que no eran tan sencilllos de apreciar en la escala original. Se observan pequeñas fluctuaciones durante la juventud y la adultez, así como un crecimiento aproximadamente lineal a partir de los 50 años.
 
 #### Variación entre edades consecutivas
 
@@ -400,3 +408,15 @@ plot_ly(
   ) |>
   config(displayModeBar = FALSE)
 ```
+
+Se evidencia una gran disminución de la mortalidad durante los primeros años de vida, seguido de un período de relativa estabilidad. Alrededor de los 80 años las diferencias comienzan a aumentar, presentando mayores fluctuaciones en las edades más avanzadas. La existencia de regioes con distintas velocidades de cambio constituye un aspecto relevante para la selección y evaluación de los métodos de interpolación.
+
+Resumencito de mi amigo:
+
+El análisis exploratorio evidencia un comportamiento no lineal de la mortalidad en función de la edad, caracterizado por una rápida disminución durante los primeros años de vida, una relativa estabilidad en las edades intermedias y un crecimiento pronunciado hacia las edades avanzadas. Asimismo, la representación en escala logarítmica permite identificar un comportamiento aproximadamente exponencial de la mortalidad durante parte de la adultez. Las diferencias en la magnitud y velocidad de cambio de los valores observados motivan el estudio de métodos de interpolación por tramos, considerando tanto la escala original como la logarítmica, con el objetivo de obtener una representación continua que preserve las características de los datos.
+
+**Dos alternativas de interpolación**
+
+- Interpolación directa: Se construye el spline directamente sobre los valores observados. $\hat{h}(x)=s(x)$
+
+- Interpolación logarítmica: Se interpola el logarítmo de la mortalidad y luego se aplica la transformación inversa $\hat{h}(x)=\exp(s_{log}(x))$. Esta alternativa tiene la ventaja matem\[atica importante de que garantiza que los valores
