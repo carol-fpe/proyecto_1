@@ -1,5 +1,5 @@
 ---
-title: "Proyecto"
+title: "Análisis de simulación y técnicas computacionales aplicadas a la mortalidad "
 author: "Guillermo Soria - Carolina Fagundez"
 format:   
   html:
@@ -55,9 +55,7 @@ datos |>
 
 ```
 
-La distribución de los valores de mortalidad presenta una marcada asimetría positiva, reflejada en la diferencia entre la media (0,06352) y la mediana (0,00775). El 50 % central de las observaciones se encuentra entre 0,00389 y 0,04517, mientras que el valor máximo alcanza 0,71231. La elevada dispersión de los datos, con un desvío estándar de 0,13482, refleja la heterogeneidad de la mortalidad entre las distintas edades.
-
-Estos estadísticos describen los valores de mortalidad asignando el mismo peso a cada edad, por lo que no deben interpretarse como indicadores de mortalidad promedio de la población.
+La distribución de los valores de mortalidad presentan una asimetría positiva muy marcada evidenciada en la diferencia entre la media (0,06352) y la mediana (0,00775). La elevada dispersión de los datos con un desvío estándar de 0,13482 refleja una alta heterogeneidad de mortalidad entre las distintas edades. El 50% central de las observaciones se encuentra entre 0,00389 y 0,04517, mientras que el valor máximo alcanza 0,71231.
 
 #### Mortalidad según la edad
 
@@ -204,7 +202,7 @@ Se observa que la mortalidad no se comporta de la misma forma a lo largo del cic
 
 #### Representación en escala logarítmica
 
-Dado que los valores de mortalidad varían considerablemente entre edades, conviene complementar el gráfico anterior con una escala logarítmica.
+Dada la alta variabilidad de los datos, resulta conveniente aplicar una escala logarítmica para poder apreciar patrones no tan notorios a simple vista. Se observan fluctuaciones en la juventud y la adultez así como también un crecimiento casi lineal a partir de los 50 años.
 
 ```{r}
 
@@ -298,11 +296,9 @@ plot_ly(
   config(displayModeBar = FALSE)
 ```
 
-Con la variación de escala se pueden observar patrones que no eran tan sencilllos de apreciar en la escala original. Se observan pequeñas fluctuaciones durante la juventud y la adultez, así como un crecimiento aproximadamente lineal a partir de los 50 años.
-
 #### Variación entre edades consecutivas
 
-Finalmente, calcularía las diferencias entre los valores observados en edades sucesivas: $\Delta h_x = h_{x + 1} - h_x$
+Finalmente se midió la diferencia de mortalidades en edades sucesivas donde $\Delta h_x = h_{x + 1} - h_x$ Se evidencia una gran disminución de la mortalidad durante los primeros años de vida, seguido de un período de relativa estabilidad. Alrededor de los 80 años las diferencias comienzan a aumentar, presentando mayores fluctuaciones en las edades más avanzadas. La existencia de regiones con distintas velocidades de cambio constituye un aspecto relevante para la selección y evaluación de los métodos de interpolación.
 
 ```{r}
 
@@ -409,19 +405,9 @@ plot_ly(
   config(displayModeBar = FALSE)
 ```
 
-Se evidencia una gran disminución de la mortalidad durante los primeros años de vida, seguido de un período de relativa estabilidad. Alrededor de los 80 años las diferencias comienzan a aumentar, presentando mayores fluctuaciones en las edades más avanzadas. La existencia de regioes con distintas velocidades de cambio constituye un aspecto relevante para la selección y evaluación de los métodos de interpolación.
-
-Resumencito de mi amigo:
-
-El análisis exploratorio evidencia un comportamiento no lineal de la mortalidad en función de la edad, caracterizado por una rápida disminución durante los primeros años de vida, una relativa estabilidad en las edades intermedias y un crecimiento pronunciado hacia las edades avanzadas. Asimismo, la representación en escala logarítmica permite identificar un comportamiento aproximadamente exponencial de la mortalidad durante parte de la adultez. Las diferencias en la magnitud y velocidad de cambio de los valores observados motivan el estudio de métodos de interpolación por tramos, considerando tanto la escala original como la logarítmica, con el objetivo de obtener una representación continua que preserve las características de los datos.
-
-**Dos alternativas de interpolación**
-
-- Interpolación directa: Se construye el spline directamente sobre los valores observados. $\hat{h}(x)=s(x)$
-
-- Interpolación logarítmica: Se interpola el logarítmo de la mortalidad y luego se aplica la transformación inversa $\hat{h}(x)=\exp(s_{log}(x))$. Esta alternativa tiene la ventaja matem\[atica importante de que garantiza que los valores
-
 ## Analisis exploratorio del dataset de Dinamarca
+
+Se analizó la disponibilidad de datos de mortalidad en el dataset que contiene el riesgo de muerte por cohorte en cada año desde 1764 hasta 1991 y se encontró que la mayoría de los años carecían de datos para ciertas edades. Por esto, se filtraron los registros y se trabaja con el dataset acotado de 1835 a 1920. Allí, cada año contiene un valor de riesgo de muerte por edad de 0 a 100.
 
 ```{r}
 dinamarca <- readRDS("mxc_dinamarca.rds")
@@ -485,13 +471,17 @@ cohortes_completas
 
 Como se tiene una función de mortalidad con un comportamiento no lineal, diferentes velocidades de crecimiento y valores observados únicamente para edades enteras.
 
+**Dos alternativas de interpolación**
+
+- Interpolación directa: Se construye el spline directamente sobre los valores observados. $\hat{h}(x)=s(x)$
+
+- Interpolación logarítmica: Se interpola el logarítmo de la mortalidad y luego se aplica la transformación inversa $\hat{h}(x)=\exp(s_{log}(x))$. Esta alternativa tiene la ventaja matem\[atica importante de que garantiza que los valores
+
 ### Problema de interpolación
 
 Se disponee de 101 pares de observaciones:
 
-$$
-(x_i,h_i), i = 0, \cdots, 100
-$$
+$$(x_i,h_i), i = 0, \cdots, 100$$
 
 $x_i$ siendo la edad y $h_i$ siendo el valor de mortalidad correspondiente.
 
@@ -511,15 +501,11 @@ En este caso, se contruirán 100 polinomio de grado a lo sumo 3, uno para cad in
 
 Consideremos un conjunto de n nodos ordenados
 
-$$
-x_1 < x_2< \cdots<x_n
-$$
+$$x_1 < x_2< \cdots<x_n$$
 
 Un spline cubico es una función definida por tramos, donde cada tramo está representado por un polinomio de grado a lo sumo 3:
 
-$$
-S_i(x) = a_i + b_i(x-x_i)+c_i(x-x_i)^2 + d_i(x-x_i)^3, \\ \text{para} \ x \in [x_i, x_{i+1} , \text{con} \ i= 1,\cdots, n-1
-$$
+$$S_i(x) = a_i + b_i(x-x_i)+c_i(x-x_i)^2 + d_i(x-x_i)^3, \\ \text{para} \ x \in [x_i, x_{i+1} , \text{con} \ i= 1,\cdots, n-1$$
 
 Cada polinomio tiene 4 coeficientes desconocidos, lo que da en un total de $4(n-1)$ coeficientes a determinar. Como son 101 observaciones, quedan a determinar 400 coeficientes.
 
@@ -527,9 +513,7 @@ Cada polinomio tiene 4 coeficientes desconocidos, lo que da en un total de $4(n-
 
 Cada polinomio debe pasar por los extremos de su intervalo:
 
-$$
-S_i(x_i) = h_i, S_i(x_{i+1}) = h_{i+1}
-$$
+$$S_i(x_i) = h_i, S_i(x_{i+1}) = h_{i+1}$$
 
 Esto garantiza que el spline reproduzca exactemante los valores observados.
 
@@ -537,7 +521,5 @@ Esto garantiza que el spline reproduzca exactemante los valores observados.
 
 En cada nodo interior se exige continuidad de la primera y segunda derivada:
 
-$$
-S'_i(x_{i+1}) = S'_{i+1}(x_{i+1}), \\
-S''_i(x_{i+1}) = S''_{i+1}(x_{i+1})
-$$
+$$S'_i(x_{i+1}) = S'_{i+1}(x_{i+1}), \\
+S''_i(x_{i+1}) = S''_{i+1}(x_{i+1})$$
