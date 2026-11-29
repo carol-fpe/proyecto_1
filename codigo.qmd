@@ -485,41 +485,181 @@ $$(x_i,h_i), i = 0, \cdots, 100$$
 
 $x_i$ siendo la edad y $h_i$ siendo el valor de mortalidad correspondiente.
 
-El objetivo es contruir una función continua $\hat{h}(x)$ que satisfaga que $\hat{h}(x_i) = h_i$. De esta forma, se podrá estimar la mortalidad para edades no observadas directamente (edades no enteras).
+El objetivo es contruir una función continua $\hat{h}(x)$ que satisfaga que $\hat{h}(x_i) = h_i$. De esta forma, se podrá estimar la mortalidad para edades no observadas directamente (edades no enteras). Dicha función continua será posteriormente utilizada para construir la distribución del tiempo hasta la muerte, siempre que confirmemos la interpretación de `h` como función de riesgo. Para esto se empleara el metodo de cerchas cubicas.
 
-Dicha función continua será posteriormente utilizada para construir la distribución del tiempo hasta la muerte, siempre que confirmemos la interpretación de `h` como función de riesgo.
+Spline cubicos para la funcion de mortalidad h(x)
 
-**¿Por qué splines cúbicos?**
+```{r}
 
-Una primera alternativa serpia contruir un único polinomio interpolador que pase por las 101 observaciones. Esto es complicado por que podría requerir un polinomio de grado 100. Los spline por otra parte permiten evitar la utilización de un único polinomio de grado elevado mediante la construcción de diferentespolinomio de bajo grado para cada intervalo.
+datos <- datos |> arrange(edad)
+x <- datos$edad    #nodos
+y <- datos$h       #valores mortalidad
 
-![](images/clipboard-3133015680.png)
+# Grilla fina donde vamos a evaluar las curvas (incluye edades no enteras)
+grilla <- seq(0, 100, by = 0.05)
+#construccion del spline
+f_dir <- splinefun(x, y, method = "natural")
 
-En este caso, se contruirán 100 polinomio de grado a lo sumo 3, uno para cad intervalo entre edades consecutivas. La ventaja es que estos polinomios se conectan imponiendo condiciones de continuidad y suavidad.
+# ------------------------------------------------------------
+# 3. VERIFICACIÓN DE QUE ES EL SPLINE QUE BUSCAMOS
+# ------------------------------------------------------------
+# a) Interpolación: debe reproducir exactamente los datos (error ~ 1e-16)
+max(abs(f_dir(x) - y))
 
-**Definición:**
+# b) Suavidad: en un nodo interior, S' y S'' deben coincidir
+#    mirando apenas a la izquierda y a la derecha (diferencias ~ 0)
+eps  <- 1e-8
+nodo <- 50
+f_dir(nodo - eps, deriv = 1) - f_dir(nodo + eps, deriv = 1)   # primera derivada
+f_dir(nodo - eps, deriv = 2) - f_dir(nodo + eps, deriv = 2)   # segunda derivada
 
-Consideremos un conjunto de n nodos ordenados
+# c) Bordes naturales: la segunda derivada en 0 y en 100 debe ser 0
+f_dir(c(0, 100), deriv = 2)
 
-$$x_1 < x_2< \cdots<x_n$$
+```
 
-Un spline cubico es una función definida por tramos, donde cada tramo está representado por un polinomio de grado a lo sumo 3:
+Escala logaritmica
 
-$$S_i(x) = a_i + b_i(x-x_i)+c_i(x-x_i)^2 + d_i(x-x_i)^3, \\ \text{para} \ x \in [x_i, x_{i+1} , \text{con} \ i= 1,\cdots, n-1$$
+```{r}
+# ------------------------------------------------------------
+# 4. SPLINE CÚBICO LOGARÍTMICO:  h^(x) = exp(s_log(x))
+# ------------------------------------------------------------
+# El log no admite ceros ni negativos: revisamos antes de usarlo
+n_no_positivos <- sum(datos$h <= 0)
+n_no_positivos   # debe dar 0 para poder aplicar log
 
-Cada polinomio tiene 4 coeficientes desconocidos, lo que da en un total de $4(n-1)$ coeficientes a determinar. Como son 101 observaciones, quedan a determinar 400 coeficientes.
+# Se interpola log(h) y se vuelve a la escala original con exp().
+# Esto garantiza h^(x) > 0 para toda edad.
+f_log_s <- splinefun(x, log(y), method = "natural")
+f_log   <- function(xnew) exp(f_log_s(xnew))
 
-**Condiciones de interpolación**
+# ------------------------------------------------------------
+# 5. COMPARACIÓN DE LAS DOS CURVAS
+# ------------------------------------------------------------
+# Evaluamos ambos métodos en la grilla y pasamos a formato largo
+curvas <- tibble(
+  edad        = grilla,
+  Directa     = f_dir(grilla),
+  Logarítmica = f_log(grilla)
+) |>
+  pivot_longer(-edad, names_to = "metodo", values_to = "h")
 
-Cada polinomio debe pasar por los extremos de su intervalo:
+# ¿Genera valores negativos (sin sentido para una mortalidad) el spline directo?
+curvas |>
+  group_by(metodo) |>
+  summarise(minimo = min(h), n_negativos = sum(h < 0))
+```
 
-$$S_i(x_i) = h_i, S_i(x_{i+1}) = h_{i+1}$$
+Graficos
 
-Esto garantiza que el spline reproduzca exactemante los valores observados.
+```{r}
+# Gráfico en escala normal (puntos = datos observados)
+ggplot() +
+  geom_line(data = curvas, aes(edad, h, color = metodo), linewidth = 0.7) +
+  geom_point(data = datos, aes(edad, h), size = 1.2, alpha = 0.6) +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Splines cúbicos naturales", x = "Edad", y = "h", color = NULL,
+       caption = "Puntos: datos observados.") +
+  theme_minimal()
 
-**Condiciones de suavidad:**
+# Escala logarítmica: permite ver el comportamiento en edades jóvenes.
+# Se filtran los h <= 0 porque no existen en escala log.
+ggplot() +
+  geom_line(data = curvas |> filter(h > 0), aes(edad, h, color = metodo), linewidth = 0.7) +
+  geom_point(data = datos, aes(edad, h), size = 1.2, alpha = 0.6) +
+  scale_y_log10() +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Splines cúbicos naturales (escala log)", x = "Edad", y = "h (log10)",
+       color = NULL) +
+  theme_minimal()
 
-En cada nodo interior se exige continuidad de la primera y segunda derivada:
+# Zoom a los primeros años de vida, donde h cambia más rápido
+ggplot() +
+  geom_line(data = curvas |> filter(edad <= 10, h > 0),
+            aes(edad, h, color = metodo), linewidth = 0.7) +
+  geom_point(data = datos |> filter(edad <= 10), aes(edad, h)) +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Primeros años de vida", x = "Edad", y = "h", color = NULL) +
+  theme_minimal()
+```
 
-$$S'_i(x_{i+1}) = S'_{i+1}(x_{i+1}), \\
-S''_i(x_{i+1}) = S''_{i+1}(x_{i+1})$$
+Evaluación de los métodos.
+
+```{r}
+# ------------------------------------------------------------
+# 6. EFECTO DE LA CONDICIÓN DE BORDE: natural vs fmm
+# ------------------------------------------------------------
+# "fmm" ajusta un cúbico a los primeros/últimos 4 puntos para fijar la
+# curvatura en los bordes; suele comportarse mejor cuando h cambia mucho
+# en los extremos (edad 0).
+f_nat <- splinefun(x, y, method = "natural")
+f_fmm <- splinefun(x, y, method = "fmm")
+
+tibble(edad = grilla, Natural = f_nat(grilla), FMM = f_fmm(grilla)) |>
+  filter(edad <= 5) |>
+  pivot_longer(-edad, names_to = "borde", values_to = "h") |>
+  ggplot(aes(edad, h, color = borde)) +
+  geom_line() +
+  geom_point(data = datos |> filter(edad <= 5), aes(edad, h), inherit.aes = FALSE) +
+  labs(title = "Condición de borde en las primeras edades", x = "Edad", y = "h",
+       color = NULL) +
+  theme_minimal()
+
+# ------------------------------------------------------------
+# 7. VALIDACIÓN CRUZADA: DEJAR UN PUNTO AFUERA (LOO)
+# ------------------------------------------------------------
+# Ambos métodos pasan por los datos observados (error 0 ahí), así que para
+# compararlos se mide el error ENTRE puntos: se quita una edad, se ajusta
+# el spline con las restantes y se predice la edad quitada.
+loo <- function(i, log_scale = FALSE) {
+  if (log_scale) {
+    exp(splinefun(x[-i], log(y[-i]), method = "natural")(x[i]))
+  } else {
+    splinefun(x[-i], y[-i], method = "natural")(x[i])
+  }
+}
+
+# Se excluyen los extremos: predecir la edad 0 o la 100 sería extrapolar
+idx <- 2:(length(x) - 1)
+
+cv <- tibble(
+  edad        = x[idx],
+  real        = y[idx],
+  Directa     = map_dbl(idx, loo, log_scale = FALSE),
+  Logarítmica = map_dbl(idx, loo, log_scale = TRUE)
+)
+
+# Métricas de error:
+# - RMSE: dominado por edades altas (h grande)
+# - MAPE: error relativo, pesa igual todas las edades (más justo acá,
+#   porque h varía en varios órdenes de magnitud)
+cv |>
+  summarise(
+    RMSE_dir = sqrt(mean((Directa - real)^2)),
+    RMSE_log = sqrt(mean((Logarítmica - real)^2)),
+    MAPE_dir = mean(abs(Directa - real) / real) * 100,
+    MAPE_log = mean(abs(Logarítmica - real) / real) * 100
+  ) |>
+  pivot_longer(everything(), names_to = c("metrica", "metodo"), names_sep = "_") |>
+  pivot_wider(names_from = metrica, values_from = value) |>
+  mutate(metodo = recode(metodo, dir = "Directa", log = "Logarítmica")) |>
+  gt() |>
+  tab_header(title = "Validación cruzada (leave-one-out)") |>
+  fmt_number(columns = RMSE, decimals = 6) |>
+  fmt_number(columns = MAPE, decimals = 2)
+
+# Error relativo por edad: muestra en qué tramos gana cada método
+cv |>
+  mutate(err_dir = abs(Directa - real) / real,
+         err_log = abs(Logarítmica - real) / real) |>
+  select(edad, err_dir, err_log) |>
+  pivot_longer(-edad, names_to = "metodo", values_to = "error") |>
+  mutate(metodo = recode(metodo, err_dir = "Directa", err_log = "Logarítmica")) |>
+  ggplot(aes(edad, error, color = metodo)) +
+  geom_line() +
+  scale_y_log10() +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Error relativo de interpolación por edad",
+       x = "Edad", y = "Error relativo (log10)", color = NULL) +
+  theme_minimal()
+```
