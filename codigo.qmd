@@ -663,3 +663,92 @@ cv |>
        x = "Edad", y = "Error relativo (log10)", color = NULL) +
   theme_minimal()
 ```
+
+Simulacion
+
+Una vez obtenida la función de h riesgo de mortalidad, se la utiliza para simular una población. Dada $h(x)$ contínua, se tienen por integración las siguientes funciones
+
+$H(x)= \int_{0}^{x} h(u)du$ la función de riesgo acumulado.
+
+$S(x)= e^{-H(x)}$ la función de supervivencia.
+
+$F(x) = 1 - e^{-H(x)}$ función de distribución del tiempo hasta la muerte.
+
+```{r}
+# Grilla fina para integrar numéricamente
+paso <- 0.01
+g    <- seq(0, 100, by = paso)
+
+h_g <- f_log(g)    # riesgo interpolado (spline logarítmico, siempre > 0)
+
+# H(x): integral acumulada por trapecios
+H_g <- c(0, cumsum((h_g[-1] + h_g[-length(h_g)]) / 2 * paso))
+
+S_g <- exp(-H_g)       # supervivencia
+F_g <- 1 - S_g         # función de distribución
+f_g <- h_g * S_g       # densidad
+```
+
+La integral de H se calcula con la regla del trapecio sobre la grilla. Con paso 0.01 el error es despreciable porque la curva es suave.
+
+Esto es importante: los datos llegan hasta la edad 100, y una distribución completa necesita $S(x)\to 0$. Si $S(100)$ es prácticamente 0 (por ejemplo, menor a 0.001), no hay problema. Si es apreciable, hay que decidir qué hacer con ese resto:
+
+Truncar en 100: se simula la edad de muerte condicionada a morir antes de 100. Extrapolar $h$ más allá de 100, por ejemplo con una tendencia exponencial.
+
+```{r}
+S_g[length(S_g)]   # S(100): probabilidad de sobrevivir más de 100 años
+```
+
+Gr\[aficos
+
+```{r}
+dist <- tibble(edad = g, S = S_g, F = F_g, f = f_g)
+
+dist |>
+  pivot_longer(-edad, names_to = "funcion", values_to = "valor") |>
+  ggplot(aes(edad, valor)) +
+  geom_line(color = "#21618C") +
+  facet_wrap(~ funcion, scales = "free_y") +
+  labs(title = "Distribución del tiempo hasta la muerte", x = "Edad", y = NULL) +
+  theme_minimal()
+```
+
+Simular los datos
+
+Si $U\sim\text{Unif}(0,1)$, entonces $T = F^{-1}(U)$ tiene distribución $F$. Como $F=1-e^{-H}$, invertir equivale a resolver $H(T) = -\log(1-U)$. Como $H$ es estrictamente creciente, se puede invertir interpolando la grilla:
+
+```{r}
+# Inversa de H: dado un valor de riesgo acumulado, devuelve la edad
+H_inv <- approxfun(H_g, g)
+
+set.seed(1234)
+N <- 10000
+U <- runif(N)
+
+# Truncado en 100: se escala U para que quede dentro del rango de F
+U_trunc <- U * F_g[length(F_g)]
+
+T_sim <- H_inv(-log(1 - U_trunc))# Inversa de H: dado un valor de riesgo acumulado, devuelve la edad
+H_inv <- approxfun(H_g, g)
+
+set.seed(123)
+N <- 10000
+U <- runif(N)
+
+# Truncado en 100: se escala U para que quede dentro del rango de F
+U_trunc <- U * F_g[length(F_g)]
+
+T_sim <- H_inv(-log(1 - U_trunc))
+```
+
+```{r}
+ggplot(tibble(T_sim), aes(T_sim)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 50,
+                 fill = "#94A3B8", color = "white") +
+  geom_line(data = dist, aes(edad, f), color = "#C0392B", linewidth = 0.8,
+            inherit.aes = FALSE) +
+  labs(title = "Edades simuladas vs densidad teórica", x = "Edad", y = "Densidad") +
+  theme_minimal()
+```
+
+El histograma de las edades simuladas tiene que calzar con la curva roja. Si calza, el ciclo completo funciona: datos → spline → $H$ → $F$ → simulación.
