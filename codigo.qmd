@@ -22,12 +22,10 @@ library(plotly)
 
 ```{r}
 # Carga de datos
-datos <- read.csv("mx.csv")
-
+datos <- read.csv("mx.csv") |>arrange(edad)
 # Estructura
 str(datos)
 head(datos)
-
 # Control de calidad
 colSums(is.na(datos))
 sum(duplicated(datos$edad))
@@ -60,81 +58,8 @@ La distribución de los valores de mortalidad presentan una asimetría positiva 
 #### Mortalidad según la edad
 
 ```{r}
-
-ggplot(datos, aes(x = edad, y = h)) +
-  geom_line(color = "#21618C", linewidth = 0.8) +
-  geom_point(color = "#21618C", size = 1.2) +
-  labs(
-    title = "Mortalidad según la edad",
-    subtitle = "Edades de 0 a 100 años",
-    x = "Edad",
-    y = "Valor de h",
-    caption = "Fuente: mx.csv, datos proporcionados por el curso."
-  ) +
-  theme_minimal()
-
-```
-
-```{r}
-#| fig-height: 5
-
-
-datos_grafico <- datos[order(datos$edad), ]
-
 plot_ly(
-  data = datos_grafico,
-  x = ~edad,
-  y = ~h,
-  type = "scatter",
-  mode = "lines+markers",
-  line = list(color = "#175C85", width = 2.5),
-  marker = list(color = "#175C85", size = 4),
-  hovertemplate = paste0(
-    "<b>Edad:</b> %{x} años<br>",
-    "<b>Valor de h:</b> %{y:.5g}",
-    "<extra></extra>"
-  )
-) |>
-  layout(
-    title = list(
-      text = "<b>Mortalidad según la edad</b>",
-      x = 0,
-      xanchor = "left"
-    ),
-    xaxis = list(
-      title = "Edad (años)",
-      tick0 = 0,
-      dtick = 10,
-      showgrid = FALSE,
-      zeroline = FALSE
-    ),
-    yaxis = list(
-      title = "Valor de h",
-      gridcolor = "#E5EBF0",
-      zeroline = FALSE
-    ),
-    font = list(family = "Arial, sans-serif", color = "#253746", size = 14),
-    paper_bgcolor = "#FFFFFF",
-    plot_bgcolor = "#FFFFFF",
-    margin = list(l = 75, r = 25, t = 65, b = 95),
-    annotations = list(
-      list(
-        text = "Fuente: mx.csv, datos proporcionados por el curso.",
-        x = 0, y = 0,
-        xref = "paper", yref = "paper",
-        xanchor = "left", yanchor = "top",
-        yshift = -60,
-        showarrow = FALSE,
-        font = list(size = 11, color = "#64748B")
-      )
-    )
-  ) |>
-  config(displayModeBar = FALSE)
-```
-
-```{r}
-plot_ly(
-  data = datos_grafico,
+  data = datos,
   x = ~edad,
   y = ~h,
   type = "scatter"
@@ -203,22 +128,6 @@ Se observa que la mortalidad no se comporta de la misma forma a lo largo del cic
 #### Representación en escala logarítmica
 
 Dada la alta variabilidad de los datos, resulta conveniente aplicar una escala logarítmica para poder apreciar patrones no tan notorios a simple vista. Se observan fluctuaciones en la juventud y la adultez así como también un crecimiento casi lineal a partir de los 50 años.
-
-```{r}
-
-ggplot(datos, aes(x = edad, y = h)) +
-  geom_line(color = "#21618C", linewidth = 0.8) +
-  scale_y_log10() +
-  labs(
-    title = "Mortalidad según la edad",
-    subtitle = "Escala logarítmica",
-    x = "Edad",
-    y = "Valor de h (escala log10)",
-    caption = "Fuente: mx.csv, datos proporcionados por el curso."
-  ) +
-  theme_minimal()
-
-```
 
 ```{r}
 #| fig-height: 5
@@ -299,27 +208,6 @@ plot_ly(
 #### Variación entre edades consecutivas
 
 Finalmente se midió la diferencia de mortalidades en edades sucesivas donde $\Delta h_x = h_{x + 1} - h_x$ Se evidencia una gran disminución de la mortalidad durante los primeros años de vida, seguido de un período de relativa estabilidad. Alrededor de los 80 años las diferencias comienzan a aumentar, presentando mayores fluctuaciones en las edades más avanzadas. La existencia de regiones con distintas velocidades de cambio constituye un aspecto relevante para la selección y evaluación de los métodos de interpolación.
-
-```{r}
-
-datos_dif <- datos |>
-  arrange(edad) |>
-  mutate(
-    diferencia = h - lag(h)
-  )
-
-ggplot(datos_dif, aes(x = edad, y = diferencia)) +
-  geom_hline(yintercept = 0, linetype = "dashed") +
-  geom_line(color = "#21618C") +
-  labs(
-    title = "Variación de la mortalidad entre edades consecutivas",
-    x = "Edad",
-    y = "Diferencia de h",
-    caption = "Fuente: elaboración propia a partir de mx.csv."
-  ) +
-  theme_minimal()
-
-```
 
 ```{r}
 #| fig-height: 5
@@ -405,9 +293,379 @@ plot_ly(
   config(displayModeBar = FALSE)
 ```
 
-## Analisis exploratorio del dataset de Dinamarca
+## Interpolación mediante splines cúbicos
 
-Se analizó la disponibilidad de datos de mortalidad en el dataset que contiene el riesgo de muerte por cohorte en cada año desde 1764 hasta 1991 y se encontró que la mayoría de los años carecían de datos para ciertas edades. Por esto, se filtraron los registros y se trabaja con el dataset acotado de 1835 a 1920. Allí, cada año contiene un valor de riesgo de muerte por edad de 0 a 100.
+Como se tiene una función de mortalidad con un comportamiento no lineal, diferentes velocidades de crecimiento y valores observados únicamente para edades enteras se presentan dos alternativas de interpolación:
+
+- **Interpolación directa:** Se construye el spline directamente sobre los valores observados. $\hat{h}(x)=s(x)$
+
+- **Interpolación logarítmica:** Se interpola el logarítmo de la mortalidad y luego se aplica la transformación inversa $\hat{h}(x)=\exp(s_{log}(x))$. Esta alternativa tiene la ventaja matem\[atica importante de que garantiza que los valores
+
+### *Problema de interpolación*
+
+*Se disponee de 101 pares de observaciones:*
+
+$$(x_i,h_i), i = 0, \cdots, 100$$
+
+$x_i$ *siendo la edad y* $h_i$ *siendo el valor de mortalidad correspondiente.*
+
+*El objetivo es contruir una función continua* $\hat{h}(x)$ *que satisfaga que* $\hat{h}(x_i) = h_i$*. De esta forma, se podrá estimar la mortalidad para edades no observadas directamente (edades no enteras). Dicha función continua será posteriormente utilizada para construir la distribución del tiempo hasta la muerte, siempre que confirmemos la interpretación de `h` como función de riesgo. Para esto se empleara el metodo de cerchas cubicas.*
+
+*Spline cubicos para la funcion de mortalidad h(x)*
+
+### Construcción de los interpoladores
+
+```{r}
+datos <- datos |>
+  arrange(edad) |>
+  mutate(log_h = log(h))
+
+spline_natural <- splinefun(
+  x = datos$edad,
+  y = datos$h,
+  method = "natural"
+)
+spline_log <- splinefun(x = datos$edad,y = datos$log_h,method = "natural")
+
+h_interp <- function(x) {exp(spline_log(x))}
+
+edades_interp <- seq(0, 100, by = 0.01)
+
+datos_interp <- tibble(
+  edad = edades_interp,
+  log_h = spline_log(edades_interp),
+  h = exp(log_h))
+```
+
+### Verificación de las propiedades
+
+```{r}
+eps <- 1e-8
+nodos <- datos$edad[-c(1, nrow(datos))]
+
+# Interpolación en ambas escalas
+max(abs(datos$log_h - spline_log(datos$edad)))
+max(abs(datos$h - h_interp(datos$edad)))
+
+# Suavidad en todos los nodos interiores
+max(abs(spline_log(nodos - eps, deriv = 1) -
+        spline_log(nodos + eps, deriv = 1)))
+max(abs(spline_log(nodos - eps, deriv = 2) -
+        spline_log(nodos + eps, deriv = 2)))
+
+# Frontera natural en escala logarítmica
+spline_log(range(datos$edad), deriv = 2)
+
+# Positividad en la grilla
+all(datos_interp$h > 0)
+```
+
+Las diferencias de derivadas son comprobaciones aproximadas porque se evalúan en puntos separados por $2\epsilon$.
+
+### Comparación gráfica de los interpoladores
+
+```{r}
+comparacion_splines <- tibble(
+  edad = edades_interp,
+  Directa = spline_natural(edades_interp),
+  Logarítmica = h_interp(edades_interp)
+) |>
+  pivot_longer(-edad, names_to = "metodo", values_to = "h")
+
+comparacion_splines |>
+  group_by(metodo) |>
+  summarise(minimo = min(h), n_negativos = sum(h < 0), .groups = "drop")
+```
+
+```{r}
+# Gráfico en escala normal (puntos = datos observados)
+ggplot() +
+  geom_line(data = comparacion_splines, aes(edad, h, color = metodo), linewidth = 0.7) +
+  geom_point(data = datos, aes(edad, h), size = 1.2, alpha = 0.6) +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Splines cúbicos naturales", x = "Edad", y = "h", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mx.csv. Puntos: datos observados.") +
+  theme_minimal()
+
+# Escala logarítmica: permite ver el comportamiento en edades jóvenes.
+# Se filtran los h <= 0 porque no existen en escala log.
+ggplot() +
+  geom_line(data = comparacion_splines |> filter(h > 0), aes(edad, h, color = metodo), linewidth = 0.7) +
+  geom_point(data = datos, aes(edad, h), size = 1.2, alpha = 0.6) +
+  scale_y_log10() +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Splines cúbicos naturales (escala log)", x = "Edad", y = "h (log10)",
+       color = NULL, caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+
+# Zoom a los primeros años de vida, donde h cambia más rápido
+ggplot() +
+  geom_line(data = comparacion_splines |> filter(edad <= 10),
+            aes(edad, h, color = metodo), linewidth = 0.7) +
+  geom_point(data = datos |> filter(edad <= 10), aes(edad, h)) +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Primeros años de vida", x = "Edad", y = "h", color = NULL, caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+```
+
+### Efecto de las condiciones de frontera
+
+Se comparan las condiciones natural y FMM sobre el logaritmo de la mortalidad, recuperando luego la escala original.
+
+```{r}
+spline_log_fmm <- splinefun(datos$edad, datos$log_h, method = "fmm")
+
+tibble(edad = edades_interp,
+       Natural = h_interp(edades_interp),
+       FMM = exp(spline_log_fmm(edades_interp))) |>
+  filter(edad <= 5) |>
+  pivot_longer(-edad, names_to = "borde", values_to = "h") |>
+  ggplot(aes(edad, h, color = borde)) +
+  geom_line() +
+  geom_point(data = datos |> filter(edad <= 5), aes(edad, h),
+             inherit.aes = FALSE) +
+  labs(title = "Condición de borde en las primeras edades",
+       x = "Edad", y = "h", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+```
+
+### Validación cruzada leave-one-out
+
+```{r}
+# ------------------------------------------------------------
+# 7. VALIDACIÓN CRUZADA: DEJAR UN PUNTO AFUERA (LOO)
+# ------------------------------------------------------------
+# Ambos métodos pasan por los datos observados (error 0 ahí), así que para
+# compararlos se mide el error ENTRE puntos: se quita una edad, se ajusta
+# el spline con las restantes y se predice la edad quitada.
+loo <- function(i, log_scale = FALSE) {
+  if (log_scale) {
+    exp(splinefun(datos$edad[-i], log(datos$h[-i]), method = "natural")(datos$edad[i]))
+  } else {
+    splinefun(datos$edad[-i], datos$h[-i], method = "natural")(datos$edad[i])
+  }
+}
+
+# Se excluyen los extremos: predecir la edad 0 o la 100 sería extrapolar
+idx <- 2:(nrow(datos) - 1)
+
+cv <- tibble(
+  edad        = datos$edad[idx],
+  real        = datos$h[idx],
+  Directa     = map_dbl(idx, loo, log_scale = FALSE),
+  Logarítmica = map_dbl(idx, loo, log_scale = TRUE)
+)
+
+# Métricas de error:
+# - RMSE: penaliza más los errores absolutos grandes
+# - MAPE: error relativo, asigna igual peso a cada edad (útil acá,
+#   porque h varía en varios órdenes de magnitud)
+cv |>
+  summarise(
+    RMSE_dir = sqrt(mean((Directa - real)^2)),
+    RMSE_log = sqrt(mean((Logarítmica - real)^2)),
+    MAPE_dir = mean(abs(Directa - real) / real) * 100,
+    MAPE_log = mean(abs(Logarítmica - real) / real) * 100
+  ) |>
+  pivot_longer(everything(), names_to = c("metrica", "metodo"), names_sep = "_") |>
+  pivot_wider(names_from = metrica, values_from = value) |>
+  mutate(metodo = recode(metodo, dir = "Directa", log = "Logarítmica")) |>
+  gt() |>
+  tab_header(title = "Validación cruzada (leave-one-out)") |>
+  fmt_number(columns = RMSE, decimals = 6) |>
+  fmt_number(columns = MAPE, decimals = 2)
+
+# Error relativo por edad: muestra en qué tramos gana cada método
+cv |>
+  mutate(err_dir = abs(Directa - real) / real,
+         err_log = abs(Logarítmica - real) / real) |>
+  dplyr::select(edad, err_dir, err_log) |>
+  pivot_longer(-edad, names_to = "metodo", values_to = "error") |>
+  mutate(metodo = recode(metodo, err_dir = "Directa", err_log = "Logarítmica")) |>
+  ggplot(aes(edad, error, color = metodo)) +
+  geom_line() +
+  scale_y_log10() +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Error relativo de interpolación por edad",
+       x = "Edad", y = "Error relativo (log10)", color = NULL, caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+```
+
+### Efecto de las condiciones de frontera
+
+Se comparan las condiciones natural y FMM sobre el logaritmo de la mortalidad, recuperando luego la escala original.
+
+```{r}
+spline_log_fmm <- splinefun(datos$edad, datos$log_h, method = "fmm")
+
+tibble(edad = edades_interp,
+       Natural = h_interp(edades_interp),
+       FMM = exp(spline_log_fmm(edades_interp))) |>
+  filter(edad <= 5) |>
+  pivot_longer(-edad, names_to = "borde", values_to = "h") |>
+  ggplot(aes(edad, h, color = borde)) +
+  geom_line() +
+  geom_point(data = datos |> filter(edad <= 5), aes(edad, h),
+             inherit.aes = FALSE) +
+  labs(title = "Condición de borde en las primeras edades",
+       x = "Edad", y = "h", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+```
+
+### Validación cruzada leave-one-out
+
+```{r}
+# ------------------------------------------------------------
+# 7. VALIDACIÓN CRUZADA: DEJAR UN PUNTO AFUERA (LOO)
+# ------------------------------------------------------------
+# Ambos métodos pasan por los datos observados (error 0 ahí), así que para
+# compararlos se mide el error ENTRE puntos: se quita una edad, se ajusta
+# el spline con las restantes y se predice la edad quitada.
+loo <- function(i, log_scale = FALSE) {
+  if (log_scale) {
+    exp(splinefun(datos$edad[-i], log(datos$h[-i]), method = "natural")(datos$edad[i]))
+  } else {
+    splinefun(datos$edad[-i], datos$h[-i], method = "natural")(datos$edad[i])
+  }
+}
+
+# Se excluyen los extremos: predecir la edad 0 o la 100 sería extrapolar
+idx <- 2:(nrow(datos) - 1)
+
+cv <- tibble(
+  edad        = datos$edad[idx],
+  real        = datos$h[idx],
+  Directa     = map_dbl(idx, loo, log_scale = FALSE),
+  Logarítmica = map_dbl(idx, loo, log_scale = TRUE)
+)
+
+# Métricas de error:
+# - RMSE: penaliza más los errores absolutos grandes
+# - MAPE: error relativo, asigna igual peso a cada edad (útil acá,
+#   porque h varía en varios órdenes de magnitud)
+cv |>
+  summarise(
+    RMSE_dir = sqrt(mean((Directa - real)^2)),
+    RMSE_log = sqrt(mean((Logarítmica - real)^2)),
+    MAPE_dir = mean(abs(Directa - real) / real) * 100,
+    MAPE_log = mean(abs(Logarítmica - real) / real) * 100
+  ) |>
+  pivot_longer(everything(), names_to = c("metrica", "metodo"), names_sep = "_") |>
+  pivot_wider(names_from = metrica, values_from = value) |>
+  mutate(metodo = recode(metodo, dir = "Directa", log = "Logarítmica")) |>
+  gt() |>
+  tab_header(title = "Validación cruzada (leave-one-out)") |>
+  fmt_number(columns = RMSE, decimals = 6) |>
+  fmt_number(columns = MAPE, decimals = 2)
+
+# Error relativo por edad: muestra en qué tramos gana cada método
+cv |>
+  mutate(err_dir = abs(Directa - real) / real,
+         err_log = abs(Logarítmica - real) / real) |>
+  dplyr::select(edad, err_dir, err_log) |>
+  pivot_longer(-edad, names_to = "metodo", values_to = "error") |>
+  mutate(metodo = recode(metodo, err_dir = "Directa", err_log = "Logarítmica")) |>
+  ggplot(aes(edad, error, color = metodo)) +
+  geom_line() +
+  scale_y_log10() +
+  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
+  labs(title = "Error relativo de interpolación por edad",
+       x = "Edad", y = "Error relativo (log10)", color = NULL, caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+```
+
+### Implementación propia del spline natural (pendiente)
+
+Se desarrollará el sistema tridiagonal y se contrastará con `splinefun()`.
+
+## Simulación Monte Carlo (borrador)
+
+Suponiendo que h representa el riesgo instantáneo de muerte, se utiliza la función interpolada para simular una población. Dada $h(x)$ contínua, se tienen por integración las siguientes funciones
+
+$H(x)= \int_{0}^{x} h(u)du$ la función de riesgo acumulado.
+
+$S(x)= e^{-H(x)}$ la función de supervivencia.
+
+$F(x) = 1 - e^{-H(x)}$ función de distribución del tiempo hasta la muerte.
+
+```{r}
+# Grilla fina para integrar numéricamente
+paso <- 0.01
+g    <- seq(0, 100, by = paso)
+
+h_g <- h_interp(g)    # riesgo interpolado (spline logarítmico, siempre > 0)
+
+# H(x): integral acumulada por trapecios
+H_g <- c(0, cumsum((h_g[-1] + h_g[-length(h_g)]) / 2 * paso))
+
+S_g <- exp(-H_g)       # supervivencia
+F_g <- 1 - S_g         # función de distribución
+f_g <- h_g * S_g       # densidad
+```
+
+La integral de H se calcula con la regla del trapecio sobre la grilla. Se deberá evaluar el error de integración comparando distintos pasos de grilla.
+
+Esto es importante: los datos llegan hasta la edad 100, y una distribución completa necesita $S(x)\to 0$. Se debe cuantificar la masa de supervivencia restante y decidir cómo tratarla:
+
+Truncar en 100: se simula la edad de muerte condicionada a morir antes de 100. Extrapolar $h$ más allá de 100, por ejemplo con una tendencia exponencial.
+
+```{r}
+S_g[length(S_g)]   # S(100): probabilidad de sobrevivir más de 100 años
+```
+
+### Funciones de supervivencia, distribución y densidad
+
+```{r}
+dist <- tibble(edad = g, S = S_g, F = F_g, f = f_g)
+
+dist |>
+  pivot_longer(-edad, names_to = "funcion", values_to = "valor") |>
+  ggplot(aes(edad, valor)) +
+  geom_line(color = "#21618C") +
+  facet_wrap(~ funcion, scales = "free_y") +
+  labs(title = "Distribución del tiempo hasta la muerte", x = "Edad", y = NULL, caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+```
+
+### Simulación por inversión de la grilla
+
+Si $U\sim\text{Unif}(0,1)$, entonces $T = F^{-1}(U)$ tiene distribución $F$. Como $F=1-e^{-H}$, invertir equivale a resolver $H(T) = -\log(1-U)$. Como $H$ es estrictamente creciente, se puede invertir interpolando la grilla:
+
+```{r}
+# Inversa de H: dado un valor de riesgo acumulado, devuelve la edad
+H_inv <- approxfun(H_g, g)
+
+set.seed(1234)
+N <- 10000
+U <- runif(N)
+
+# Truncado en 100: se escala U para que quede dentro del rango de F
+U_trunc <- U * F_g[length(F_g)]
+
+T_sim <- H_inv(-log1p(-U_trunc))
+```
+
+```{r}
+ggplot(tibble(T_sim), aes(T_sim)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 50,
+                 fill = "#94A3B8", color = "white") +
+  geom_line(data = dist, aes(edad, f / tail(F_g, 1)), color = "#C0392B", linewidth = 0.8,
+            inherit.aes = FALSE) +
+  labs(title = "Edades simuladas vs densidad condicional a T ≤ 100", x = "Edad", y = "Densidad", caption = "Fuente: elaboración propia a partir de mx.csv.") +
+  theme_minimal()
+```
+
+La curva roja representa la densidad condicionada al fallecimiento antes de los 100 años. La comparación gráfica es un diagnóstico, no una prueba de exactitud.
+
+### Bisección (pendiente)
+
+Se implementará la inversión mediante bisección y se comparará con la inversión de la grilla y `uniroot()`.
+
+## Aplicación a Dinamarca (pendiente)
+
+Se analizó la disponibilidad de datos de mortalidad en el dataset que contiene el riesgo de muerte por cohorte en cada año desde 1764 hasta 1991 y se encontró que la mayoría de los años carecían de datos para ciertas edades. Se identifican a continuación las cohortes con cobertura completa antes de seleccionar el período de aplicación.
 
 ```{r}
 dinamarca <- readRDS("mxc_dinamarca.rds")
@@ -466,289 +724,3 @@ cohortes_completas <- dinamarca |>
 
 cohortes_completas
 ```
-
-# Etapa 1
-
-Como se tiene una función de mortalidad con un comportamiento no lineal, diferentes velocidades de crecimiento y valores observados únicamente para edades enteras.
-
-**Dos alternativas de interpolación**
-
-- Interpolación directa: Se construye el spline directamente sobre los valores observados. $\hat{h}(x)=s(x)$
-
-- Interpolación logarítmica: Se interpola el logarítmo de la mortalidad y luego se aplica la transformación inversa $\hat{h}(x)=\exp(s_{log}(x))$. Esta alternativa tiene la ventaja matem\[atica importante de que garantiza que los valores
-
-### Problema de interpolación
-
-Se disponee de 101 pares de observaciones:
-
-$$(x_i,h_i), i = 0, \cdots, 100$$
-
-$x_i$ siendo la edad y $h_i$ siendo el valor de mortalidad correspondiente.
-
-El objetivo es contruir una función continua $\hat{h}(x)$ que satisfaga que $\hat{h}(x_i) = h_i$. De esta forma, se podrá estimar la mortalidad para edades no observadas directamente (edades no enteras). Dicha función continua será posteriormente utilizada para construir la distribución del tiempo hasta la muerte, siempre que confirmemos la interpretación de `h` como función de riesgo. Para esto se empleara el metodo de cerchas cubicas.
-
-Spline cubicos para la funcion de mortalidad h(x)
-
-```{r}
-
-datos <- datos |> arrange(edad)
-x <- datos$edad    #nodos
-y <- datos$h       #valores mortalidad
-
-# Grilla fina donde vamos a evaluar las curvas (incluye edades no enteras)
-grilla <- seq(0, 100, by = 0.05)
-#construccion del spline
-f_dir <- splinefun(x, y, method = "natural")
-
-# ------------------------------------------------------------
-# 3. VERIFICACIÓN DE QUE ES EL SPLINE QUE BUSCAMOS
-# ------------------------------------------------------------
-# a) Interpolación: debe reproducir exactamente los datos (error ~ 1e-16)
-max(abs(f_dir(x) - y))
-
-# b) Suavidad: en un nodo interior, S' y S'' deben coincidir
-#    mirando apenas a la izquierda y a la derecha (diferencias ~ 0)
-eps  <- 1e-8
-nodo <- 50
-f_dir(nodo - eps, deriv = 1) - f_dir(nodo + eps, deriv = 1)   # primera derivada
-f_dir(nodo - eps, deriv = 2) - f_dir(nodo + eps, deriv = 2)   # segunda derivada
-
-# c) Bordes naturales: la segunda derivada en 0 y en 100 debe ser 0
-f_dir(c(0, 100), deriv = 2)
-
-```
-
-Escala logaritmica
-
-```{r}
-# ------------------------------------------------------------
-# 4. SPLINE CÚBICO LOGARÍTMICO:  h^(x) = exp(s_log(x))
-# ------------------------------------------------------------
-# El log no admite ceros ni negativos: revisamos antes de usarlo
-n_no_positivos <- sum(datos$h <= 0)
-n_no_positivos   # debe dar 0 para poder aplicar log
-
-# Se interpola log(h) y se vuelve a la escala original con exp().
-# Esto garantiza h^(x) > 0 para toda edad.
-f_log_s <- splinefun(x, log(y), method = "natural")
-f_log   <- function(xnew) exp(f_log_s(xnew))
-
-# ------------------------------------------------------------
-# 5. COMPARACIÓN DE LAS DOS CURVAS
-# ------------------------------------------------------------
-# Evaluamos ambos métodos en la grilla y pasamos a formato largo
-curvas <- tibble(
-  edad        = grilla,
-  Directa     = f_dir(grilla),
-  Logarítmica = f_log(grilla)
-) |>
-  pivot_longer(-edad, names_to = "metodo", values_to = "h")
-
-# ¿Genera valores negativos (sin sentido para una mortalidad) el spline directo?
-curvas |>
-  group_by(metodo) |>
-  summarise(minimo = min(h), n_negativos = sum(h < 0))
-```
-
-Graficos
-
-```{r}
-# Gráfico en escala normal (puntos = datos observados)
-ggplot() +
-  geom_line(data = curvas, aes(edad, h, color = metodo), linewidth = 0.7) +
-  geom_point(data = datos, aes(edad, h), size = 1.2, alpha = 0.6) +
-  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
-  labs(title = "Splines cúbicos naturales", x = "Edad", y = "h", color = NULL,
-       caption = "Puntos: datos observados.") +
-  theme_minimal()
-
-# Escala logarítmica: permite ver el comportamiento en edades jóvenes.
-# Se filtran los h <= 0 porque no existen en escala log.
-ggplot() +
-  geom_line(data = curvas |> filter(h > 0), aes(edad, h, color = metodo), linewidth = 0.7) +
-  geom_point(data = datos, aes(edad, h), size = 1.2, alpha = 0.6) +
-  scale_y_log10() +
-  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
-  labs(title = "Splines cúbicos naturales (escala log)", x = "Edad", y = "h (log10)",
-       color = NULL) +
-  theme_minimal()
-
-# Zoom a los primeros años de vida, donde h cambia más rápido
-ggplot() +
-  geom_line(data = curvas |> filter(edad <= 10, h > 0),
-            aes(edad, h, color = metodo), linewidth = 0.7) +
-  geom_point(data = datos |> filter(edad <= 10), aes(edad, h)) +
-  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
-  labs(title = "Primeros años de vida", x = "Edad", y = "h", color = NULL) +
-  theme_minimal()
-```
-
-Evaluación de los métodos.
-
-```{r}
-# ------------------------------------------------------------
-# 6. EFECTO DE LA CONDICIÓN DE BORDE: natural vs fmm
-# ------------------------------------------------------------
-# "fmm" ajusta un cúbico a los primeros/últimos 4 puntos para fijar la
-# curvatura en los bordes; suele comportarse mejor cuando h cambia mucho
-# en los extremos (edad 0).
-f_nat <- splinefun(x, y, method = "natural")
-f_fmm <- splinefun(x, y, method = "fmm")
-
-tibble(edad = grilla, Natural = f_nat(grilla), FMM = f_fmm(grilla)) |>
-  filter(edad <= 5) |>
-  pivot_longer(-edad, names_to = "borde", values_to = "h") |>
-  ggplot(aes(edad, h, color = borde)) +
-  geom_line() +
-  geom_point(data = datos |> filter(edad <= 5), aes(edad, h), inherit.aes = FALSE) +
-  labs(title = "Condición de borde en las primeras edades", x = "Edad", y = "h",
-       color = NULL) +
-  theme_minimal()
-
-# ------------------------------------------------------------
-# 7. VALIDACIÓN CRUZADA: DEJAR UN PUNTO AFUERA (LOO)
-# ------------------------------------------------------------
-# Ambos métodos pasan por los datos observados (error 0 ahí), así que para
-# compararlos se mide el error ENTRE puntos: se quita una edad, se ajusta
-# el spline con las restantes y se predice la edad quitada.
-loo <- function(i, log_scale = FALSE) {
-  if (log_scale) {
-    exp(splinefun(x[-i], log(y[-i]), method = "natural")(x[i]))
-  } else {
-    splinefun(x[-i], y[-i], method = "natural")(x[i])
-  }
-}
-
-# Se excluyen los extremos: predecir la edad 0 o la 100 sería extrapolar
-idx <- 2:(length(x) - 1)
-
-cv <- tibble(
-  edad        = x[idx],
-  real        = y[idx],
-  Directa     = map_dbl(idx, loo, log_scale = FALSE),
-  Logarítmica = map_dbl(idx, loo, log_scale = TRUE)
-)
-
-# Métricas de error:
-# - RMSE: dominado por edades altas (h grande)
-# - MAPE: error relativo, pesa igual todas las edades (más justo acá,
-#   porque h varía en varios órdenes de magnitud)
-cv |>
-  summarise(
-    RMSE_dir = sqrt(mean((Directa - real)^2)),
-    RMSE_log = sqrt(mean((Logarítmica - real)^2)),
-    MAPE_dir = mean(abs(Directa - real) / real) * 100,
-    MAPE_log = mean(abs(Logarítmica - real) / real) * 100
-  ) |>
-  pivot_longer(everything(), names_to = c("metrica", "metodo"), names_sep = "_") |>
-  pivot_wider(names_from = metrica, values_from = value) |>
-  mutate(metodo = recode(metodo, dir = "Directa", log = "Logarítmica")) |>
-  gt() |>
-  tab_header(title = "Validación cruzada (leave-one-out)") |>
-  fmt_number(columns = RMSE, decimals = 6) |>
-  fmt_number(columns = MAPE, decimals = 2)
-
-# Error relativo por edad: muestra en qué tramos gana cada método
-cv |>
-  mutate(err_dir = abs(Directa - real) / real,
-         err_log = abs(Logarítmica - real) / real) |>
-  select(edad, err_dir, err_log) |>
-  pivot_longer(-edad, names_to = "metodo", values_to = "error") |>
-  mutate(metodo = recode(metodo, err_dir = "Directa", err_log = "Logarítmica")) |>
-  ggplot(aes(edad, error, color = metodo)) +
-  geom_line() +
-  scale_y_log10() +
-  scale_color_manual(values = c("Directa" = "#C0392B", "Logarítmica" = "#21618C")) +
-  labs(title = "Error relativo de interpolación por edad",
-       x = "Edad", y = "Error relativo (log10)", color = NULL) +
-  theme_minimal()
-```
-
-Simulacion
-
-Una vez obtenida la función de h riesgo de mortalidad, se la utiliza para simular una población. Dada $h(x)$ contínua, se tienen por integración las siguientes funciones
-
-$H(x)= \int_{0}^{x} h(u)du$ la función de riesgo acumulado.
-
-$S(x)= e^{-H(x)}$ la función de supervivencia.
-
-$F(x) = 1 - e^{-H(x)}$ función de distribución del tiempo hasta la muerte.
-
-```{r}
-# Grilla fina para integrar numéricamente
-paso <- 0.01
-g    <- seq(0, 100, by = paso)
-
-h_g <- f_log(g)    # riesgo interpolado (spline logarítmico, siempre > 0)
-
-# H(x): integral acumulada por trapecios
-H_g <- c(0, cumsum((h_g[-1] + h_g[-length(h_g)]) / 2 * paso))
-
-S_g <- exp(-H_g)       # supervivencia
-F_g <- 1 - S_g         # función de distribución
-f_g <- h_g * S_g       # densidad
-```
-
-La integral de H se calcula con la regla del trapecio sobre la grilla. Con paso 0.01 el error es despreciable porque la curva es suave.
-
-Esto es importante: los datos llegan hasta la edad 100, y una distribución completa necesita $S(x)\to 0$. Si $S(100)$ es prácticamente 0 (por ejemplo, menor a 0.001), no hay problema. Si es apreciable, hay que decidir qué hacer con ese resto:
-
-Truncar en 100: se simula la edad de muerte condicionada a morir antes de 100. Extrapolar $h$ más allá de 100, por ejemplo con una tendencia exponencial.
-
-```{r}
-S_g[length(S_g)]   # S(100): probabilidad de sobrevivir más de 100 años
-```
-
-Gr\[aficos
-
-```{r}
-dist <- tibble(edad = g, S = S_g, F = F_g, f = f_g)
-
-dist |>
-  pivot_longer(-edad, names_to = "funcion", values_to = "valor") |>
-  ggplot(aes(edad, valor)) +
-  geom_line(color = "#21618C") +
-  facet_wrap(~ funcion, scales = "free_y") +
-  labs(title = "Distribución del tiempo hasta la muerte", x = "Edad", y = NULL) +
-  theme_minimal()
-```
-
-Simular los datos
-
-Si $U\sim\text{Unif}(0,1)$, entonces $T = F^{-1}(U)$ tiene distribución $F$. Como $F=1-e^{-H}$, invertir equivale a resolver $H(T) = -\log(1-U)$. Como $H$ es estrictamente creciente, se puede invertir interpolando la grilla:
-
-```{r}
-# Inversa de H: dado un valor de riesgo acumulado, devuelve la edad
-H_inv <- approxfun(H_g, g)
-
-set.seed(1234)
-N <- 10000
-U <- runif(N)
-
-# Truncado en 100: se escala U para que quede dentro del rango de F
-U_trunc <- U * F_g[length(F_g)]
-
-T_sim <- H_inv(-log(1 - U_trunc))# Inversa de H: dado un valor de riesgo acumulado, devuelve la edad
-H_inv <- approxfun(H_g, g)
-
-set.seed(123)
-N <- 10000
-U <- runif(N)
-
-# Truncado en 100: se escala U para que quede dentro del rango de F
-U_trunc <- U * F_g[length(F_g)]
-
-T_sim <- H_inv(-log(1 - U_trunc))
-```
-
-```{r}
-ggplot(tibble(T_sim), aes(T_sim)) +
-  geom_histogram(aes(y = after_stat(density)), bins = 50,
-                 fill = "#94A3B8", color = "white") +
-  geom_line(data = dist, aes(edad, f), color = "#C0392B", linewidth = 0.8,
-            inherit.aes = FALSE) +
-  labs(title = "Edades simuladas vs densidad teórica", x = "Edad", y = "Densidad") +
-  theme_minimal()
-```
-
-El histograma de las edades simuladas tiene que calzar con la curva roja. Si calza, el ciclo completo funciona: datos → spline → $H$ → $F$ → simulación.
