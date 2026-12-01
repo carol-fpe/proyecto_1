@@ -1731,202 +1731,406 @@ $$
 
 Por lo tanto, se espera observar una reducción de la dispersión de las estimaciones y del RMSE al aumentar el tamaño de la población simulada, mientras el error de discretización sea despreciable frente al error Monte Carlo.
 
+## Aplicación a los datos de mortalidad de Dinamarca
 
-### Convergencia de la simulación Monte Carlo
+Se extiende la metodología desarrollada anteriormente a los datos de mortalidad por cohorte de Dinamarca (`mxc_dinamarca.rds`, versión procesada de `mxc.txt`). El archivo original corresponde a tasas de mortalidad por cohorte, con edades y años individuales, y fue actualizado el 22 de marzo de 2022.
 
-La ley de los grandes números establece que, bajo condiciones adecuadas, la media de las realizaciones simuladas converge a la esperanza de la variable aleatoria.
+El objetivo es analizar las diferencias en la distribución del tiempo hasta la muerte entre sexos y cohortes de nacimiento, así como evaluar el efecto de la interpolación sobre los resultados de la simulación. Las tasas centrales de mortalidad por edad se utilizan como aproximaciones del riesgo instantáneo; no se interpretan directamente como probabilidades anuales de fallecimiento. Esta equivalencia es una hipótesis de modelización y no una identidad exacta.
 
-En nuestro caso:
-
-$$
-\widehat{\mu}_N
-=\frac{1}{N}\sum_{i=1}^{N}T_i
-\xrightarrow{c.s.}
-E[T\mid T\leq100].
-$$
-
-El error estándar del estimador Monte Carlo puede aproximarse mediante:
-
-$$
-EE(\widehat{\mu}_N)
-=\frac{s_T}{\sqrt{N}},
-$$
-
-donde $s_T$ representa el desvío estándar muestral de los tiempos de vida simulados.
-
-#### Cálculo de la esperanza de vida de referencia
-
-La esperanza de vida condicionada al fallecimiento hasta los 100 años se obtiene mediante:
-
-$$
-\mu_{\text{ref}}
-=E[T\mid T\leq100]
-=\int_0^{100}x f_{\text{trunc}}(x)\,dx.
-$$
-
-Para calcular esta integral se reutiliza la regla compuesta de los trapecios desarrollada anteriormente.
+### Preparación y disponibilidad de los datos
 
 ```{r}
-mu_ref <- tail(
-  trapecios_acum(g, g * f_trunc),
-  1
-)
+dinamarca <- readRDS("mxc_dinamarca.rds") |>
+  mutate(edad = as.numeric(sub("\\+", "", edad))) |>
+  filter(!is.na(año), between(edad, 0, 100)) |>
+  arrange(año, edad)
 
-mu_ref
+stopifnot(!anyDuplicated(dinamarca[c("año", "edad")]))
+
+# Datos en formato largo, diferenciados por sexo
+
+dinamarca_largo <- dinamarca |>
+  pivot_longer(c(mujer, hombre, total),
+               names_to = "sexo", values_to = "h") |>
+  mutate(sexo = recode(sexo, mujer = "Mujeres",
+                        hombre = "Hombres", total = "Total"))
+
+cobertura_din <- dinamarca_largo |>
+  group_by(año, sexo) |>
+  summarise(n_edades = n_distinct(edad[is.finite(h) & h > 0]),
+            .groups = "drop")
+
+cohortes_completas <- cobertura_din |>
+  group_by(año) |>
+  summarise(completa = n() == 3 && all(n_edades == 101),
+            .groups = "drop") |>
+  filter(completa)
+
+nrow(cohortes_completas)
+range(cohortes_completas$año)
 ```
 
-Este valor se utiliza como referencia numérica para evaluar las estimaciones obtenidas mediante simulación Monte Carlo.
-
-#### Evaluación para diferentes tamaños de población
-
-Se considera un conjunto de tamaños muestrales crecientes. Para cada tamaño se realizan 200 simulaciones independientes, lo que permite estudiar tanto la precisión como la variabilidad de las estimaciones.
-
-Se utiliza la inversión de la grilla para reducir el costo computacional.
+Se exige cobertura completa y tasas estrictamente positivas porque el método utiliza el logaritmo de la mortalidad. No se sustituyen tasas nulas ni se extrapolan edades faltantes.
 
 ```{r}
-set.seed(1234)
-
-tamanios_mc <- c(
-  100, 500, 1000, 5000, 10000, 50000
-)
-
-B <- 200
-
-simular_poblacion <- function(n) {
-
-  u <- runif(n)
-
-  H_inv(-log1p(-u * F_max))
-}
+ggplot(cobertura_din, aes(año, n_edades, color = sexo)) +
+  geom_line(linewidth = 0.7) +
+  geom_hline(yintercept = 101, linetype = "dashed") +
+  scale_color_manual(values = c("Mujeres" = "#148F77",
+                                "Hombres" = "#21618C",
+                                "Total" = "#777777")) +
+  labs(title = "Disponibilidad de tasas de mortalidad por cohorte",
+       x = "Año de nacimiento", y = "Edades con tasas positivas",
+       color = NULL, caption = "Fuente: mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
 ```
 
-```{r}
-resultados_mc <- bind_rows(
+### Análisis exploratorio y selección de cohortes
 
-  lapply(tamanios_mc, function(n) {
-
-    medias <- replicate(
-      B,
-      mean(simular_poblacion(n))
-    )
-
-    tibble(
-      N = n,
-      repeticion = seq_len(B),
-      media = medias
-    )
-
-  })
-
-)
-```
-
-#### Evaluación de las estimaciones
-
-Para cada tamaño de población se calcula la media de las estimaciones, su desvío estándar, el sesgo estimado respecto al valor de referencia y el RMSE.
+Se seleccionan las cohortes de nacimiento de 1850, 1875 y 1900, separadas por 25 años y con datos completos entre 0 y 100 años. Se estudian hombres y mujeres por separado, sin incorporar el total como una tercera población independiente.
 
 ```{r}
-resumen_mc <- resultados_mc |>
-  group_by(N) |>
-  summarise(
-    Media = mean(media),
-    Sesgo = mean(media) - mu_ref,
-    Desvio = sd(media),
-    RMSE = sqrt(mean((media - mu_ref)^2)),
-    .groups = "drop"
-  )
-```
+cohortes_sel <- c(1850, 1875, 1900)
+stopifnot(all(cohortes_sel %in% cohortes_completas$año))
 
-```{r}
-resumen_mc |>
-  gt() |>
-  tab_header(
-    title = "Convergencia de las estimaciones Monte Carlo",
-    subtitle = "200 repeticiones por tamaño de población"
-  ) |>
-  cols_label(
-    N = "Tamaño",
-    Media = "Media estimada",
-    Sesgo = "Sesgo estimado",
-    Desvio = "Desvío de las estimaciones"
-  ) |>
-  fmt_number(
-    columns = -N,
-    decimals = 5
-  ) |>
-  tab_source_note(
-    source_note = "Fuente: elaboración propia a partir de mx.csv."
-  )
-```
+din_sel <- dinamarca_largo |>
+  filter(año %in% cohortes_sel, sexo != "Total") |>
+  arrange(año, sexo, edad)
 
-#### Distribución de las estimaciones
+col_sexo <- c("Mujeres" = "#148F77", "Hombres" = "#21618C")
 
-```{r}
-ggplot(resultados_mc,
-       aes(x = factor(N), y = media,
-           fill = factor(N))) +
-  geom_boxplot(alpha = 0.8) +
-  geom_hline(
-    yintercept = mu_ref,
-    color = "#C0392B",
-    linetype = "dashed",
-    linewidth = 0.8
-  ) +
-  scale_fill_viridis_d(option = "D", end = 0.85) +
-  labs(
-    title = "Variabilidad de las estimaciones Monte Carlo",
-    subtitle = "La línea roja representa la esperanza de referencia",
-    x = "Tamaño de la población simulada",
-    y = "Media de los tiempos de vida",
-    caption = "Fuente: elaboración propia a partir de mx.csv."
-  ) +
-  theme_minimal() +
-  theme(legend.position = "none")
-```
-
-#### Convergencia del error Monte Carlo
-
-```{r}
-ggplot(resumen_mc, aes(x = N, y = RMSE)) +
-  geom_line(color = "#21618C", linewidth = 0.8) +
-  geom_point(color = "#21618C", size = 2) +
-  scale_x_log10() +
-  scale_y_log10() +
-  labs(
-    title = "Convergencia del error Monte Carlo",
-    x = "Tamaño de la población simulada",
-    y = "RMSE",
-    caption = "Fuente: elaboración propia a partir de mx.csv."
-  ) +
+# Panorama histórico (total)
+dinamarca_largo |>
+  filter(sexo == "Total", is.finite(h), h > 0) |>
+  ggplot(aes(año, edad, fill = h)) +
+  geom_tile() +
+  scale_fill_viridis_c(trans = "log10", option = "magma") +
+  labs(title = "Mortalidad por edad y cohorte en Dinamarca",
+       x = "Año de nacimiento", y = "Edad", fill = "Tasa",
+       caption = "Fuente: mxc_dinamarca.rds. Celdas vacías: tasas no disponibles o no positivas.") +
   theme_minimal()
 ```
 
-Teóricamente, el error estándar de la media disminuye a una tasa proporcional a:
+```{r}
+ggplot(din_sel, aes(edad, h, color = sexo)) +
+  geom_line(linewidth = 0.8) +
+  scale_y_log10() + scale_color_manual(values = col_sexo) +
+  facet_wrap(~ año) +
+  labs(title = "Mortalidad observada por cohorte y sexo",
+       subtitle = "Escala logarítmica",
+       x = "Edad", y = "Tasa de mortalidad", color = NULL,
+       caption = "Fuente: mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+### Construcción de los modelos de mortalidad
+
+Para cada cohorte $c$ y sexo $s$, se interpola el logaritmo de las tasas observadas mediante un spline cúbico natural $L_{c,s}(x)$. La función de riesgo interpolada es
 
 $$
-O(N^{-1/2}).
+\widehat h_{c,s}(x)=\exp(L_{c,s}(x)).
 $$
 
-Por lo tanto, se espera observar una reducción de la dispersión de las estimaciones y del RMSE al aumentar el tamaño de la población simulada, mientras el error de discretización sea despreciable frente al error Monte Carlo.
+Se utiliza el mismo paso de integración de 0,01 años y la función `trapecios_acum()` desarrollada anteriormente. A partir del riesgo acumulado $H_{c,s}(x)=\int_0^x\widehat h_{c,s}(u)du$ se construyen la supervivencia $S_{c,s}(x)=e^{-H_{c,s}(x)}$, la distribución $F_{c,s}(x)=1-S_{c,s}(x)$ y la densidad $f_{c,s}(x)=\widehat h_{c,s}(x)S_{c,s}(x)$.
 
+Como referencia basada en las tasas originales, se considera un segundo modelo en el que el riesgo es constante dentro de cada intervalo anual:
 
-Identificación de cohortes completas
+$$
+h_{\mathrm{orig}}(x)=h_i,\qquad i\leq x<i+1.
+$$
+
+Su riesgo acumulado se obtiene sin cuadratura numérica:
+
+$$
+H_{\mathrm{orig}}(x)=\sum_{j=0}^{i-1}h_j+(x-i)h_i,\qquad i=\lfloor x\rfloor,\quad x<100.
+$$
+
+En este modelo se emplean las tasas de las edades 0 a 99 para cubrir el intervalo [0,100]; la tasa de edad 100 es un nodo del spline, pero no aporta un intervalo de exposición adicional al modelo constante. Este modelo es una aproximación alternativa a partir de las tasas originales, no una distribución empírica de edades individuales de fallecimiento.
 
 ```{r}
-cohortes_completas <- dinamarca |>
-  filter(
-    !is.na(año),
-    between(edad, 0, 100),
-    !is.na(mujer),
-    !is.na(hombre),
-    !is.na(total)
-  ) |>
-  group_by(año) |>
-  summarise(
-    n_edades = n_distinct(edad),
-    .groups = "drop"
-  ) |>
-  filter(n_edades == 101)
+# Reutiliza trapecios_acum() y biseccion() de las secciones anteriores.
+construir_modelo_din <- function(base, metodo = "Spline", paso = 0.01) {
+  base <- arrange(base, edad)
+  x <- base$edad
+  y <- base$h
+  stopifnot(length(x) == 101, all(x == 0:100),
+            all(is.finite(y) & y > 0))
 
-cohortes_completas
+  grilla <- seq(0, 100, by = paso)
+
+  if (metodo == "Spline") {
+    log_spline <- splinefun(x, log(y), method = "natural")
+    h <- exp(log_spline(grilla))
+    H <- trapecios_acum(grilla, h)
+  } else if (metodo == "Original") {
+    H_nodos <- c(0, cumsum(y[-length(y)] * diff(x)))
+    H <- approx(x, H_nodos, xout = grilla)$y
+    idx <- findInterval(grilla, x, rightmost.closed = TRUE)
+    h <- y[idx]
+  } else {
+    stop("Método desconocido")
+  }
+
+  S <- exp(-H)
+  F <- -expm1(-H)
+  f <- h * S
+  F_max <- tail(F, 1)
+  stopifnot(all(diff(H) > 0), F_max > 0)
+
+  tibble(edad = grilla, h = h, H = H, S = S, F = F, f = f,
+         F_trunc = F / F_max, f_trunc = f / F_max)
+}
+
+# Un modelo por cohorte, sexo y método de aproximación
+modelos_din <- din_sel |>
+  group_by(año, sexo) |>
+  group_modify(~ bind_rows(
+    construir_modelo_din(.x, "Spline") |> mutate(modelo = "Spline"),
+    construir_modelo_din(.x, "Original") |> mutate(modelo = "Original")
+  )) |>
+  ungroup()
+
+modelos_spline_din <- modelos_din |> filter(modelo == "Spline")
 ```
+
+```{r}
+ggplot(modelos_spline_din, aes(edad, S, color = sexo)) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~ año) + scale_color_manual(values = col_sexo) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(title = "Supervivencia por cohorte y sexo",
+       x = "Edad", y = "Probabilidad de supervivencia", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+```{r}
+ggplot(modelos_spline_din, aes(edad, f_trunc, color = sexo)) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~ año) + scale_color_manual(values = col_sexo) +
+  labs(title = "Densidad condicionada del tiempo hasta la muerte",
+       subtitle = "Fallecimiento hasta los 100 años",
+       x = "Edad", y = "Densidad", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+### Simulación de las poblaciones
+
+Se utiliza el truncamiento a los 100 años para mantener la comparabilidad con la aplicación anterior. Para cada modelo, $F_{\mathrm{trunc}}(x)=F(x)/F(100)$ en [0,100]. La probabilidad excluida por truncamiento, $S(100)$, se informa separadamente.
+
+Para cada cohorte y sexo se generan 10.000 tiempos de vida mediante la transformada inversa:
+
+$$
+T_i=H^{-1}[-\ln(1-U_i F(100))],\qquad U_i\sim\mathcal U(0,1).
+$$
+
+Se utilizan los mismos números uniformes para todos los escenarios (números aleatorios comunes), lo que permite comparar los modelos de forma pareada y reducir la variabilidad de sus diferencias. Las poblaciones de distintos escenarios no son independientes entre sí; dentro de cada escenario las realizaciones son independientes.
+
+```{r}
+set.seed(1234)
+N_din <- 10000
+U_din <- runif(N_din)
+
+simular_din <- function(base, u, modelo) {
+  base <- arrange(base, edad)
+  objetivo <- -log1p(-u * tail(base$F, 1))
+  H_inv_din <- approxfun(base$H, base$edad, method = "linear")
+  t_grilla <- H_inv_din(objetivo)
+
+  # Bisección solo para el modelo interpolado
+  t_bis <- rep(NA_real_, length(u))
+  if (modelo == "Spline") {
+    H_fun_din <- approxfun(base$edad, base$H, method = "linear")
+    t_bis <- vapply(objetivo, function(v) {
+      biseccion(function(t) H_fun_din(t) - v,
+                a = 0, b = 100, tol = 1e-6)
+    }, numeric(1))
+  }
+
+  tibble(individuo = seq_along(u), T = t_grilla, T_bis = t_bis)
+}
+
+sim_din <- modelos_din |>
+  group_by(año, sexo, modelo) |>
+  group_modify(~ simular_din(.x, U_din, .y$modelo[[1]])) |>
+  ungroup()
+
+sim_spline_din <- sim_din |> filter(modelo == "Spline")
+stopifnot(all(is.finite(sim_din$T)), all(between(sim_din$T, 0, 100)),
+          all(is.finite(sim_spline_din$T_bis)))
+```
+
+### Comparación entre inversión de la grilla y bisección
+
+Se contrasta la implementación propia de bisección con la inversión lineal de la grilla, manteniendo fija la función de riesgo acumulado. Las diferencias evalúan el error de inversión numérica y no el error total del modelo de mortalidad.
+
+```{r}
+precision_din <- sim_spline_din |>
+  group_by(año, sexo) |>
+  summarise(MAE = mean(abs(T - T_bis)),
+            RMSE = sqrt(mean((T - T_bis)^2)),
+            Error_max = max(abs(T - T_bis)), .groups = "drop")
+
+precision_din |>
+  gt() |>
+  tab_header(title = "Discrepancias entre inversión y bisección") |>
+  cols_label(año = "Cohorte", sexo = "Sexo", Error_max = "Error máximo") |>
+  fmt_scientific(columns = c(MAE, RMSE, Error_max), decimals = 3) |>
+  tab_source_note("Fuente: elaboración propia a partir de mxc_dinamarca.rds.")
+```
+
+### Distribuciones simuladas y de referencia
+
+Se compara el histograma de las edades simuladas con la densidad condicionada de cada población. La concordancia gráfica constituye un diagnóstico de la simulación, no una validación frente a edades de fallecimiento realmente observadas.
+
+```{r}
+ggplot(sim_spline_din, aes(T)) +
+  geom_histogram(aes(y = after_stat(density)), binwidth = 2,
+                 boundary = 0, fill = "#94A3B8", color = "white") +
+  geom_line(data = modelos_spline_din, aes(edad, f_trunc),
+            inherit.aes = FALSE, color = "#C0392B", linewidth = 0.8) +
+  facet_grid(sexo ~ año) +
+  labs(title = "Edades simuladas y densidad de referencia",
+       subtitle = "10.000 individuos por cohorte y sexo; truncamiento a los 100 años",
+       x = "Edad de fallecimiento", y = "Densidad",
+       caption = "Fuente: elaboración propia a partir de mxc_dinamarca.rds.") +
+  theme_minimal()
+```
+
+```{r}
+ggplot(sim_spline_din, aes(T, color = "Empírica")) +
+  stat_ecdf(geom = "step", linewidth = 0.7) +
+  geom_line(data = modelos_spline_din, aes(edad, F_trunc, color = "Referencia"),
+            inherit.aes = FALSE, linetype = "dashed", linewidth = 0.8) +
+  facet_grid(sexo ~ año) +
+  scale_color_manual(values = c("Empírica" = "#21618C", "Referencia" = "#C0392B")) +
+  labs(title = "Distribuciones acumuladas simuladas y de referencia",
+       x = "Edad", y = "Probabilidad acumulada", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+### Indicadores demográficos y precisión Monte Carlo
+
+La media de los tiempos simulados estima $E[T\mid T\leq100]$, no la esperanza de vida completa. Como referencia numérica se emplea la identidad
+
+$$
+E[T\mid T\leq100]=\frac{\int_0^{100}S(x)\,dx-100S(100)}{F(100)}.
+$$
+
+Se obtiene también el error estándar Monte Carlo $s_T/\sqrt{N}$ y las probabilidades de supervivencia sin condicionar a los 65, 80 y 100 años directamente a partir de cada modelo.
+
+```{r}
+ref_din <- modelos_din |>
+  group_by(año, sexo, modelo) |>
+  summarise(
+    S100 = last(S),
+    Media_ref = (last(trapecios_acum(edad, S)) - 100 * S100) / last(F),
+    S65 = S[match(65, edad)],
+    S80 = S[match(80, edad)],
+    .groups = "drop"
+  )
+
+resumen_din <- sim_din |>
+  group_by(año, sexo, modelo) |>
+  summarise(Media = mean(T), Mediana = median(T), Desvio = sd(T),
+            P10 = quantile(T, 0.10), P90 = quantile(T, 0.90),
+            EE_MC = sd(T) / sqrt(n()), .groups = "drop") |>
+  left_join(ref_din, by = c("año", "sexo", "modelo")) |>
+  mutate(Diferencia_ref = Media - Media_ref)
+
+resumen_din |>
+  filter(modelo == "Spline") |>
+  dplyr::select(año, sexo, Media, Media_ref, Mediana, Desvio, EE_MC, S65, S80, S100) |>
+  gt() |>
+  tab_header(title = "Indicadores de mortalidad por cohorte y sexo",
+             subtitle = "Medidas de tiempos condicionadas a T ≤ 100; supervivencia sin condicionar") |>
+  cols_label(año = "Cohorte", sexo = "Sexo", Media = "Media MC",
+             Media_ref = "Media de referencia", Desvio = "Desvío",
+             EE_MC = "Error estándar MC", S65 = "S(65)",
+             S80 = "S(80)", S100 = "S(100)") |>
+  fmt_number(columns = c(Media, Media_ref, Mediana, Desvio, EE_MC), decimals = 2) |>
+  fmt_percent(columns = c(S65, S80, S100), decimals = 2) |>
+  tab_source_note("Fuente: elaboración propia a partir de mxc_dinamarca.rds.")
+```
+
+```{r}
+resumen_din |>
+  filter(modelo == "Spline") |>
+  ggplot(aes(año, Media, color = sexo, group = sexo)) +
+  geom_line(linewidth = 0.8) + geom_point(size = 2.5) +
+  geom_errorbar(aes(ymin = Media - 1.96 * EE_MC,
+                    ymax = Media + 1.96 * EE_MC), width = 1.5) +
+  scale_x_continuous(breaks = cohortes_sel) +
+  scale_color_manual(values = col_sexo) +
+  labs(title = "Evolución de la edad media de fallecimiento simulada",
+       subtitle = "Media condicionada a T ≤ 100 e intervalos Monte Carlo del 95%",
+       x = "Cohorte de nacimiento", y = "Edad media (años)", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+Los intervalos cuantifican exclusivamente la incertidumbre Monte Carlo, no la incertidumbre de las tasas originales ni del modelo de interpolación.
+
+### Efecto de la interpolación sobre la simulación
+
+Se compara el modelo de riesgo constante por intervalos anuales con el spline logarítmico. Ambos utilizan las mismas tasas de partida, el mismo límite de edad y los mismos números uniformes. Las diferencias muestran la sensibilidad de los resultados a la representación continua de la mortalidad.
+
+```{r}
+# Diferencias pareadas entre los tiempos simulados
+comparacion_din <- sim_din |>
+  dplyr::select(año, sexo, individuo, modelo, T) |>
+  pivot_wider(names_from = modelo, values_from = T) |>
+  mutate(diferencia = Spline - Original)
+
+efecto_din <- comparacion_din |>
+  group_by(año, sexo) |>
+  summarise(Media_original = mean(Original), Media_spline = mean(Spline),
+            Diferencia_media = mean(diferencia),
+            MAE = mean(abs(diferencia)),
+            EE_diferencia = sd(diferencia) / sqrt(n()),
+            .groups = "drop")
+
+efecto_din |>
+  gt() |>
+  tab_header(title = "Sensibilidad de la simulación a la interpolación") |>
+  cols_label(año = "Cohorte", sexo = "Sexo", Media_original = "Riesgo constante",
+             Media_spline = "Spline logarítmico", Diferencia_media = "Diferencia de medias",
+             EE_diferencia = "EE Monte Carlo de la diferencia") |>
+  fmt_number(columns = -c(año, sexo), decimals = 4) |>
+  tab_source_note("Fuente: elaboración propia a partir de mxc_dinamarca.rds. Valores en años.")
+```
+
+```{r}
+ggplot(modelos_din, aes(edad, S, color = modelo, linetype = modelo)) +
+  geom_line(linewidth = 0.8) + facet_grid(sexo ~ año) +
+  scale_color_manual(values = c("Original" = "#D35400", "Spline" = "#21618C")) +
+  labs(title = "Comparación de las curvas de supervivencia",
+       subtitle = "Riesgo constante por año frente a spline logarítmico",
+       x = "Edad", y = "Supervivencia", color = "Modelo", linetype = "Modelo",
+       caption = "Fuente: elaboración propia a partir de mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+```{r}
+modelos_din |>
+  dplyr::select(año, sexo, edad, modelo, S) |>
+  pivot_wider(names_from = modelo, values_from = S) |>
+  mutate(diferencia = Spline - Original) |>
+  ggplot(aes(edad, diferencia, color = sexo)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_line(linewidth = 0.8) + facet_wrap(~ año) +
+  scale_color_manual(values = col_sexo) +
+  labs(title = "Efecto de la interpolación sobre la supervivencia",
+       x = "Edad", y = "S spline - S original", color = NULL,
+       caption = "Fuente: elaboración propia a partir de mxc_dinamarca.rds.") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+### Discusión y alcance de la aplicación
+
+La comparación histórica permite estudiar cómo se modifican los tiempos de vida entre las cohortes seleccionadas y las diferencias por sexo. La comparación entre métodos numéricos permite evaluar la concordancia de las dos formas de inversión; la comparación entre representaciones de la mortalidad permite analizar la sensibilidad de la distribución a la interpolación. Ninguna de estas comparaciones establece cuál modelo describe mejor la mortalidad real entre edades enteras, porque no se dispone de observaciones individuales a esas edades.
+
+Los resultados se restringen a las cohortes seleccionadas y al intervalo de 0 a 100 años. Se supone que las tasas centrales proporcionadas aproximan el riesgo instantáneo; no se dispone de exposiciones o conteos de defunciones para cuantificar su incertidumbre. La media de los tiempos simulados es condicional al fallecimiento hasta los 100 años. Los errores e intervalos Monte Carlo describen la precisión de la simulación bajo el modelo adoptado y no deben interpretarse como intervalos de confianza de la mortalidad poblacional.
+
