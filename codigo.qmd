@@ -580,129 +580,1335 @@ cv |>
 
 Se desarrollará el sistema tridiagonal y se contrastará con `splinefun()`.
 
-## Simulación Monte Carlo (borrador)
+## Integración numérica y construcción de la distribución
 
-Suponiendo que h representa el riesgo instantáneo de muerte, se utiliza la función interpolada para simular una población. Dada $h(x)$ contínua, se tienen por integración las siguientes funciones
+**Función de riesgo acumulado**
 
-$H(x)= \int_{0}^{x} h(u)du$ la función de riesgo acumulado.
+Hasta el momento se tiene una función continua de mortalidad:
 
-$S(x)= e^{-H(x)}$ la función de supervivencia.
+$\widehat h(x)=\exp(S_{\log}(x))$
 
-$F(x) = 1 - e^{-H(x)}$ función de distribución del tiempo hasta la muerte.
+Suponiendo que $h(x)$ representa el riesgo instantáneo de muerte, definimos la función de riesgo acumulado como:
+
+$H(x)=\int_0^x \widehat h(u)\,du$
+
+Esta función acumula el riesgo de muerte experimentado desde el nacimiento hasta la edad $x$. No representa directamente una probabilidad y, por lo tanto, puede tomar valores superiores a uno.
+
+Su utilidad es que nos permitirá construir posteriormente la función de supervivencia y la distribución del tiempo hasta la muerte.
+
+**Regla de los trapecios**
+
+La regla de los trapecios es un método de integración numérica que aproxima el área bajo una función mediante trapecios.
+
+Para un intervalo $[a,b]$, la aproximación es:
+
+$\int_a^b h(x)\,dx \approx \frac{b-a}{2}\left[h(a)+h(b)\right]$
+
+Si dividimos el dominio en varios intervalos, podemos sumar las áreas de todos los trapecios para aproximar la integral.
+
+En nuestro caso, como necesitamos calcular la integral desde cero hasta cada edad de la grilla, utilizaremos la versión acumulada de la regla compuesta de los trapecios:
+
+$\widehat H(x_k)= \sum_{i=1}^{k} \frac{\widehat h(x_{i-1})+\widehat h(x_i)}{2} (x_i-x_{i-1})$
 
 ```{r}
-# Grilla fina para integrar numéricamente
+trapecios_acum <- function(x, y) {
+  delta <- diff(x) #calcula la amplitud de cada intervalo
+  areas <- (y[-length(y)] + y[-1]) / 2 * delta # calcula el área de cada trapecio
+  c(0, cumsum(areas))} # acumula las áreas desde el origen hasta ecada punto de la grilla
+
+#Se aplica la función al interpolador logarítmico
 paso <- 0.01
-g    <- seq(0, 100, by = paso)
+g <- seq(0, 100, by = paso)
+h_g <- h_interp(g)
+H_g <- trapecios_acum(g, h_g)
 
-h_g <- h_interp(g)    # riesgo interpolado (spline logarítmico, siempre > 0)
-
-# H(x): integral acumulada por trapecios
-H_g <- c(0, cumsum((h_g[-1] + h_g[-length(h_g)]) / 2 * paso))
-
-S_g <- exp(-H_g)       # supervivencia
-F_g <- 1 - S_g         # función de distribución
-f_g <- h_g * S_g       # densidad
+#dataframe con los resultados
+riesgo_acumulado <- tibble(edad = g,h = h_g,H = H_g)
+head(riesgo_acumulado)
+tail(riesgo_acumulado)
 ```
 
-La integral de H se calcula con la regla del trapecio sobre la grilla. Se deberá evaluar el error de integración comparando distintos pasos de grilla.
-
-Esto es importante: los datos llegan hasta la edad 100, y una distribución completa necesita $S(x)\to 0$. Se debe cuantificar la masa de supervivencia restante y decidir cómo tratarla:
-
-Truncar en 100: se simula la edad de muerte condicionada a morir antes de 100. Extrapolar $h$ más allá de 100, por ejemplo con una tendencia exponencial.
+Representación gráfica del riesgo acumulado
 
 ```{r}
-S_g[length(S_g)]   # S(100): probabilidad de sobrevivir más de 100 años
-```
-
-### Funciones de supervivencia, distribución y densidad
-
-```{r}
-dist <- tibble(edad = g, S = S_g, F = F_g, f = f_g)
-
-dist |>
-  pivot_longer(-edad, names_to = "funcion", values_to = "valor") |>
-  ggplot(aes(edad, valor)) +
-  geom_line(color = "#21618C") +
-  facet_wrap(~ funcion, scales = "free_y") +
-  labs(title = "Distribución del tiempo hasta la muerte", x = "Edad", y = NULL, caption = "Fuente: elaboración propia a partir de mx.csv.") +
-  theme_minimal()
-```
-
-### Simulación por inversión de la grilla
-
-Si $U\sim\text{Unif}(0,1)$, entonces $T = F^{-1}(U)$ tiene distribución $F$. Como $F=1-e^{-H}$, invertir equivale a resolver $H(T) = -\log(1-U)$. Como $H$ es estrictamente creciente, se puede invertir interpolando la grilla:
-
-```{r}
-# Inversa de H: dado un valor de riesgo acumulado, devuelve la edad
-H_inv <- approxfun(H_g, g)
-
-set.seed(1234)
-N <- 10000
-U <- runif(N)
-
-# Truncado en 100: se escala U para que quede dentro del rango de F
-U_trunc <- U * F_g[length(F_g)]
-
-T_sim <- H_inv(-log1p(-U_trunc))
-```
-
-```{r}
-ggplot(tibble(T_sim), aes(T_sim)) +
-  geom_histogram(aes(y = after_stat(density)), bins = 50,
-                 fill = "#94A3B8", color = "white") +
-  geom_line(data = dist, aes(edad, f / tail(F_g, 1)), color = "#C0392B", linewidth = 0.8,
-            inherit.aes = FALSE) +
-  labs(title = "Edades simuladas vs densidad condicional a T ≤ 100", x = "Edad", y = "Densidad", caption = "Fuente: elaboración propia a partir de mx.csv.") +
-  theme_minimal()
-```
-
-La curva roja representa la densidad condicionada al fallecimiento antes de los 100 años. La comparación gráfica es un diagnóstico, no una prueba de exactitud.
-
-### Bisección (pendiente)
-
-Se implementará la inversión mediante bisección y se comparará con la inversión de la grilla y `uniroot()`.
-
-## Aplicación a Dinamarca (pendiente)
-
-Se analizó la disponibilidad de datos de mortalidad en el dataset que contiene el riesgo de muerte por cohorte en cada año desde 1764 hasta 1991 y se encontró que la mayoría de los años carecían de datos para ciertas edades. Se identifican a continuación las cohortes con cobertura completa antes de seleccionar el período de aplicación.
-
-```{r}
-dinamarca <- readRDS("mxc_dinamarca.rds")
-
-glimpse(dinamarca)
-head(dinamarca)
-summary(dinamarca)
-
-colSums(is.na(dinamarca))
-```
-
-Disponibilidad de información por cohorte
-
-```{r}
-dinamarca <- dinamarca |>
-  mutate(
-    edad = as.numeric(sub("\\+", "", edad))
-  )
-
-cobertura <- dinamarca |>
-  filter(!is.na(año), between(edad, 0, 100)) |>
-  group_by(año) |>
-  summarise(
-    edades_disponibles = n_distinct(edad[!is.na(total)]),
-    .groups = "drop"
-  )
-
-ggplot(cobertura, aes(x = año, y = edades_disponibles)) +
-  geom_line(color = "#21618C") +
+ggplot(riesgo_acumulado, aes(x = edad, y = H)) +
+  geom_line(color = "#21618C", linewidth = 0.8) +
   labs(
-    title = "Disponibilidad de datos por cohorte",
-    x = "Año de nacimiento",
-    y = "Cantidad de edades observadas",
-    caption = "Fuente: mxc_dinamarca.rds."
+    title = "Función de riesgo acumulado",
+    subtitle = "Integración numérica mediante trapecios",
+    x = "Edad",
+    y = "Riesgo acumulado H(x)",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
   ) +
   theme_minimal()
 ```
+
+*Esperamos obtener una función estrictamente creciente, dado que la mortalidad interpolada es estrictamente positiva.*
+
+**Verificación de las propiedades del riesgo acumulado (ver como hacerlo diferente)**
+
+la monotonía es importante porque garantiza que podamos invertir la función de riesgo acumulado posteriormente.
+
+```{r}
+# Condición inicial
+H_g[1]
+
+# No negatividad
+all(H_g >= 0)
+
+# Crecimiento estricto en la grilla
+all(diff(H_g) > 0)
+```
+
+**Comparación con funciones de R**
+
+Para evaluar la precisión de la aproximación obtenida mediante la regla compuesta de los trapecios, se utiliza como referencia la función `integrate()` de R, que implementa un procedimiento de cuadratura numérica adaptativa.
+
+Debido a la estructura por tramos del spline cúbico y a las dificultades numéricas encontradas al integrar sobre todo el dominio con una tolerancia relativa de (10\^{-10}), se optó por realizar la integración entre nodos consecutivos. Posteriormente, se suman las integrales parciales para obtener una aproximación de referencia del riesgo acumulado a los 100 años.
+
+Matemáticamente, se utiliza la propiedad de aditividad de la integral:
+
+$H(100)=\int_0^{100}\widehat h(x)\,dx =\sum_{i=0}^{99}\int_i^{i+1}\widehat h(x)\,dx$
+
+```{r}
+x <- datos$edad
+
+integrales <- sapply(1:(length(x) - 1), function(i) {
+  
+  integrate(
+    f = h_interp,
+    lower = x[i],
+    upper = x[i + 1],
+    rel.tol = 1e-10,
+    abs.tol = 1e-12
+  )$value
+  
+})
+
+H_ref <- sum(integrales)
+
+H_ref
+```
+
+```{r}
+H_trapecios <- tail(H_g, 1)
+
+# Error absoluto
+abs(H_trapecios - H_ref)
+
+# Error relativo
+abs(H_trapecios - H_ref) / H_ref
+```
+
+La comparación con la cuadratura adaptativa muestra que la regla compuesta de los trapecios, utilizando un paso de integración de 0,01 años, proporciona una aproximación de elevada precisión del riesgo acumulado a los 100 años. Las reducidas magnitudes de los errores absoluto y relativo respaldan inicialmente la elección de este paso de integración. No obstante, se evaluarán diferentes tamaños de paso para analizar empíricamente el comportamiento y el orden de convergencia del método.
+
+esto se va a representar
+
+$E(x)=\left|\widehat H_{\text{trapecios}}(x)
+-\widehat H_{\text{referencia}}(x)\right|$
+
+```{r}
+comparacion_H <- tibble(
+  edad = datos$edad,
+  Trapecios = H_g[match(datos$edad, g)],
+  Referencia = c(0, cumsum(integrales))
+) |>
+  mutate(
+    error_absoluto = abs(Trapecios - Referencia)
+  )
+
+ggplot(comparacion_H,
+       aes(x = edad, y = error_absoluto)) +
+  geom_line(color = "#21618C", linewidth = 0.8) +
+  geom_point(color = "#21618C", size = 1) +
+  labs(
+    title = "Error absoluto de la integración numérica",
+    subtitle = "Regla de los trapecios con paso de 0,01 años",
+    x = "Edad",
+    y = "Error absoluto",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+**Análisis de convergencia de la integración numérica**
+
+Teóricamente, el error de la regla compuesta de los trapecios es de orden cuadrático:
+
+$E(\Delta x)=O(\Delta x^2)$
+
+Esto implica que, al reducir el paso de integración a la mitad, esperamos que el error disminuya aproximadamente a una cuarta parte.
+
+El objetivo es comprobar empíricamente esta propiedad utilizando nuestra función de mortalidad interpolada.
+
+**Evaluación de diferentes pasos de integración**
+
+```{r}
+pasos <- c(1, 0.5, 0.1, 0.05, 0.01, 0.005, 0.001)
+
+evaluar_integracion <- function(paso) {
+  
+  grilla <- seq(0, 100, by = paso)
+  
+  H <- trapecios_acum(
+    grilla,
+    h_interp(grilla)
+  )
+  
+  tail(H, 1)
+} # la función calcula el riesgo acumulado a los 100 años para cualquier paso de integración de los seleccionados
+
+comparacion_integracion <- tibble(
+  paso = pasos,
+  intervalos = round(100 / pasos),
+  H_trapecios = sapply(pasos, evaluar_integracion)
+) |>
+  mutate(
+    H_referencia = H_ref,
+    error_absoluto = abs(H_trapecios - H_referencia),
+    error_relativo = error_absoluto / H_referencia
+  )
+
+comparacion_integracion |>
+  gt() |>
+  tab_header(
+    title = "Precisión de la integración numérica",
+    subtitle = "Regla compuesta de los trapecios"
+  ) |>
+  cols_label(
+    paso = "Paso",
+    intervalos = "Intervalos",
+    H_trapecios = "Trapecios",
+    H_referencia = "Referencia",
+    error_absoluto = "Error absoluto",
+    error_relativo = "Error relativo"
+  ) |>
+  fmt_number(
+    columns = c(H_trapecios, H_referencia),
+    decimals = 8
+  ) |>
+  fmt_scientific(
+    columns = c(error_absoluto, error_relativo),
+    decimals = 3
+  ) |>
+  tab_source_note(
+    source_note = "Fuente: elaboración propia a partir de mx.csv."
+  )
+```
+
+```{r}
+ggplot(comparacion_integracion,
+       aes(x = paso, y = error_absoluto)) +
+  geom_line(color = "#21618C", linewidth = 0.8) +
+  geom_point(color = "#21618C", size = 2) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(
+    title = "Convergencia de la integración numérica",
+    subtitle = "Regla compuesta de los trapecios",
+    x = "Paso de integración",
+    y = "Error absoluto",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+El gráfico muestra una relación aproximadamente lineal entre el paso de integración y el error absoluto en escala logarítmica, con una pendiente cercana a dos. Este comportamiento es consistente con el orden de convergencia cuadrático de la regla compuesta de los trapecios.
+
+#### Construcción de la distribución del tiempo hasta la muerte
+
+Se usará el riesgo acumulado $H(x)$ para construir las funciones que necesitamos para la simulación Montecarlo, bajo el supuesto de que $h(x)$ representa el riesgo instantáneo de muerte.
+
+**Función de supervivencia**
+
+Representa la probabilidad de que un individuo sobreviva más allá de la edad $x$.
+
+$S_T(x)=P(T>x)=e^{-H(x)}$
+
+```{r}
+S_g <- exp(-H_g)
+```
+
+**Función de distribución acumulada**
+
+Representa la probabilidad de que un individuo fallezca antes de alcanzar o al alcanzar la edad $x$.
+
+$F_T(x)=P(T\leq x)=1-e^{-H(x)}$
+
+Esta función será la que se invertirá mediante el método de bisección para simulasr los timpos de vida.
+
+```{r}
+F_g <- 1 - S_g
+```
+
+**Función de densidad**
+
+Describe cómo se distribuyen las edades de fallecimiento.
+
+$f_T(x)=\widehat h(x)e^{-H(x)}$
+
+```{r}
+f_g <- h_g * S_g
+```
+
+Permitirá la comparación de la distribución teórica obtenida a partir de la mortalidad interpolada con la distribución empírica de los timepos de vida simulados.
+
+```{r}
+dist <- tibble(
+  edad = g,
+  H = H_g,
+  S = S_g,
+  F = F_g,
+  f = f_g
+)
+
+dist |>
+  pivot_longer(
+    cols = -edad,
+    names_to = "funcion",
+    values_to = "valor"
+  ) |>
+  mutate(
+    funcion = recode(
+      funcion,
+      H = "Riesgo acumulado",
+      S = "Supervivencia",
+      F = "Distribución acumulada",
+      f = "Densidad"
+    ),
+    funcion = factor(
+      funcion,
+      levels = c(
+        "Riesgo acumulado",
+        "Supervivencia",
+        "Distribución acumulada",
+        "Densidad"
+      )
+    )
+  ) |>
+  ggplot(aes(x = edad, y = valor, color = funcion)) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~funcion, scales = "free_y", ncol = 2) +
+  scale_color_viridis_d(option = "D", end = 0.85) +
+  labs(
+    title = "Distribución del tiempo hasta la muerte",
+    x = "Edad",
+    y = NULL,
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+El riesgo acumulado presenta un crecimiento pronunciado en edades avanzadas, acompañado de una disminución de la probabilidad de supervivencia. La densidad evidencia una elevada mortalidad durante los primeros años de vida y una segunda concentración de fallecimientos en edades avanzadas, mientras que en las edades intermedias la mortalidad es considerablemente menor.
+
+```{r}
+# Probabilidad de fallecer hasta los 100 años
+tail(F_g, 1)
+
+# Probabilidad de sobrevivir más allá de los 100 años
+tail(S_g, 1)
+```
+
+## Simulación Monte Carlo
+
+Una vez construida la distribución del tiempo hasta la muerte a partir de la función de mortalidad interpolada, se utiliza el método de simulación Monte Carlo para generar una población artificial y estudiar la distribución de sus tiempos de vida.
+
+### Tratamiento del límite de edad
+
+Los datos disponibles comprenden edades entre 0 y 100 años. Por lo tanto, no se dispone de información sobre el comportamiento de la mortalidad más allá de este límite.
+
+La probabilidad de sobrevivir más allá de los 100 años está dada por:
+
+$$
+P(T>100)=S(100)=e^{-H(100)}.
+$$
+
+Mientras que la probabilidad de fallecer dentro del dominio observado es:
+
+$$
+P(T\leq 100)=F(100)=1-S(100).
+$$
+
+```{r}
+F_max <- tail(F_g, 1)
+S_max <- tail(S_g, 1)
+
+tibble(
+  Evento = c(
+    "Fallecer hasta los 100 años",
+    "Sobrevivir más allá de los 100 años"
+  ),
+  Probabilidad = c(F_max, S_max)
+) |>
+  gt() |>
+  tab_header(
+    title = "Probabilidades de mortalidad y supervivencia a los 100 años"
+  ) |>
+  fmt_percent(
+    columns = Probabilidad,
+    decimals = 4
+  ) |>
+  tab_source_note(
+    source_note = "Fuente: elaboración propia a partir de mx.csv."
+  )
+```
+
+Dado que la probabilidad de supervivencia más allá de los 100 años es reducida, se opta por trabajar con una distribución truncada, evitando introducir supuestos adicionales sobre la mortalidad fuera del dominio observado.
+
+La función de distribución condicionada al fallecimiento hasta los 100 años se define como:
+
+$$
+F_{\text{trunc}}(x)
+=P(T\leq x\mid T\leq100)
+=\frac{F(x)}{F(100)},
+\qquad 0\leq x\leq100.
+$$
+
+Su correspondiente función de densidad es:
+
+$$
+f_{\text{trunc}}(x)
+=\frac{f(x)}{F(100)}.
+$$
+
+```{r}
+F_trunc <- F_g / F_max
+f_trunc <- f_g / F_max
+```
+
+De esta manera, la distribución acumulada truncada alcanza el valor uno a los 100 años. Los tiempos de vida simulados corresponden, por lo tanto, a individuos condicionados a fallecer dentro del intervalo considerado.
+
+### Método de la transformada inversa
+
+El método de la transformada inversa permite generar realizaciones de una variable aleatoria a partir de su función de distribución acumulada.
+
+Si
+
+$$
+U\sim\mathcal{U}(0,1),
+$$
+
+entonces la variable aleatoria
+
+$$
+T=F^{-1}(U)
+$$
+
+sigue la distribución $F$.
+
+En nuestro caso, considerando la distribución truncada, se tiene:
+
+$$
+T=F_{\text{trunc}}^{-1}(U).
+$$
+
+Por lo tanto,
+
+$$
+\frac{1-e^{-H(T)}}{F(100)}=U.
+$$
+
+Despejando el riesgo acumulado:
+
+$$
+H(T)=-\ln(1-UF(100)).
+$$
+
+Finalmente,
+
+$$
+T=H^{-1}\left(-\ln(1-UF(100))\right).
+$$
+
+Dado que la función de riesgo acumulado se obtiene mediante integración numérica y no se dispone de una expresión analítica para su inversa, se consideran dos procedimientos numéricos:
+
+- Inversión mediante interpolación lineal de la grilla.
+- Resolución mediante el método de bisección.
+
+Ambos procedimientos permiten obtener realizaciones de la distribución del tiempo hasta la muerte.
+
+### Simulación mediante inversión de la grilla
+
+El primer procedimiento consiste en construir una aproximación de la función inversa del riesgo acumulado mediante interpolación lineal.
+
+A partir de los pares $(x_i,H(x_i))$ obtenidos durante la integración numérica, se intercambian las variables para construir una aproximación de $H^{-1}$.
+
+Para un valor $v$ comprendido entre $H(x_i)$ y $H(x_{i+1})$, la interpolación lineal proporciona:
+
+$$
+H^{-1}(v)\approx
+x_i+
+\frac{v-H(x_i)}
+{H(x_{i+1})-H(x_i)}
+(x_{i+1}-x_i).
+$$
+
+En R, este procedimiento se implementa mediante la función `approxfun()`.
+
+```{r}
+H_inv <- approxfun(
+  x = H_g,
+  y = g,
+  method = "linear"
+)
+```
+
+Se generan 10.000 realizaciones independientes de una variable uniforme y se aplica la transformación correspondiente a la distribución truncada.
+
+```{r}
+set.seed(1234)
+
+N <- 10000
+U <- runif(N)
+
+U_trunc <- U * F_max
+
+objetivos_H <- -log1p(-U_trunc)
+
+T_sim <- H_inv(objetivos_H)
+
+head(T_sim)
+```
+
+La función `log1p()` permite calcular $\ln(1+x)$ de forma numéricamente estable, particularmente cuando $x$ es próximo a cero.
+
+#### Distribución de los tiempos de vida simulados
+
+```{r}
+ggplot(tibble(T_sim), aes(x = T_sim)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 50,
+    fill = "#94A3B8",
+    color = "white"
+  ) +
+  geom_line(
+    data = dist,
+    aes(x = edad, y = f / F_max),
+    color = "#C0392B",
+    linewidth = 0.9,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    title = "Distribución de los tiempos de vida simulados",
+    subtitle = "Simulación mediante inversión de la grilla",
+    x = "Edad de fallecimiento",
+    y = "Densidad",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+La curva roja representa la densidad teórica condicionada al fallecimiento hasta los 100 años. La comparación con el histograma permite evaluar gráficamente la correspondencia entre la distribución simulada y la distribución de referencia.
+
+### Simulación mediante el método de bisección
+
+Como alternativa a la interpolación de la función inversa, se utiliza el método de bisección para obtener numéricamente los tiempos de vida simulados.
+
+Para cada realización $u_i$ de la distribución uniforme, se define la función:
+
+$$
+G_i(x)=H(x)+\ln(1-u_iF(100)).
+$$
+
+El tiempo de vida correspondiente se obtiene resolviendo:
+
+$$
+G_i(x)=0.
+$$
+
+El método de bisección se fundamenta en el teorema del valor intermedio. Si una función es continua en un intervalo $[a,b]$ y presenta signos opuestos en sus extremos, existe al menos una raíz dentro de dicho intervalo.
+
+En este caso, el riesgo acumulado es continuo y estrictamente creciente, por lo que la solución es única para cada valor objetivo dentro de su rango.
+
+Se considera como intervalo inicial:
+
+$$
+[a,b]=[0,100].
+$$
+
+En cada iteración se calcula el punto medio:
+
+$$
+m=\frac{a+b}{2}.
+$$
+
+Dependiendo del signo de $G_i(m)$, se selecciona el subintervalo que contiene la raíz. El procedimiento se repite hasta alcanzar una tolerancia previamente establecida.
+
+#### Construcción de la función de riesgo acumulado
+
+Como el riesgo acumulado fue calculado sobre una grilla discreta, se utiliza una interpolación lineal para poder evaluarlo en cualquier punto del intervalo.
+
+```{r}
+H_fun <- approxfun(
+  x = g,
+  y = H_g,
+  method = "linear"
+)
+```
+
+#### Implementación del algoritmo de bisección
+
+```{r}
+biseccion <- function(fun, a, b,
+                      tol = 1e-6,
+                      max_iter = 100) {
+
+  fa <- fun(a)
+  fb <- fun(b)
+
+  if (fa == 0) return(a)
+  if (fb == 0) return(b)
+
+  if (fa * fb > 0) {
+    stop("El intervalo no presenta cambio de signo")
+  }
+
+  for (i in seq_len(max_iter)) {
+
+    m <- (a + b) / 2
+    fm <- fun(m)
+
+    if (fm == 0 || (b - a) / 2 <= tol) {
+      return(m)
+    }
+
+    if (fa * fm < 0) {
+      b <- m
+    } else {
+      a <- m
+      fa <- fm
+    }
+  }
+
+  warning("Se alcanzó el máximo de iteraciones")
+
+  (a + b) / 2
+}
+```
+
+La tolerancia controla la precisión con la que se aproxima la raíz. En cada iteración, la amplitud del intervalo se reduce a la mitad.
+
+Después de $k$ reducciones, la amplitud del intervalo es:
+
+$$
+b_k-a_k=\frac{b_0-a_0}{2^k}.
+$$
+
+Por lo tanto, el error máximo asociado al punto medio del intervalo es:
+
+$$
+|x^*-m_k|\leq
+\frac{b_0-a_0}{2^{k+1}}.
+$$
+
+#### Generación de los tiempos de vida
+
+Para realizar una comparación directa entre ambos métodos, se utilizan las mismas realizaciones de la variable uniforme generadas anteriormente.
+
+```{r}
+T_bis <- sapply(objetivos_H, function(v) {
+
+  biseccion(
+    fun = function(x) H_fun(x) - v,
+    a = 0,
+    b = 100,
+    tol = 1e-6
+  )
+
+})
+
+head(T_bis)
+```
+
+#### Distribución de los tiempos de vida obtenidos por bisección
+
+```{r}
+ggplot(tibble(T_bis), aes(x = T_bis)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 50,
+    fill = "#94A3B8",
+    color = "white"
+  ) +
+  geom_line(
+    data = dist,
+    aes(x = edad, y = f / F_max),
+    color = "#C0392B",
+    linewidth = 0.9,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    title = "Distribución de los tiempos de vida simulados",
+    subtitle = "Simulación mediante el método de bisección",
+    x = "Edad de fallecimiento",
+    y = "Densidad",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+### Comparación de los métodos numéricos
+
+Para evaluar la correspondencia entre los dos procedimientos de simulación, se comparan los tiempos de vida obtenidos utilizando las mismas realizaciones de la variable uniforme.
+
+Se define la diferencia absoluta individual como:
+
+$$
+e_i=|T_i^{\text{grilla}}-T_i^{\text{bisección}}|.
+$$
+
+```{r}
+comparacion_sim <- tibble(
+  individuo = seq_len(N),
+  Grilla = T_sim,
+  Biseccion = T_bis
+) |>
+  mutate(
+    diferencia = Grilla - Biseccion,
+    error_absoluto = abs(diferencia)
+  )
+```
+
+#### Medidas de discrepancia numérica
+
+Se consideran el error absoluto medio (MAE), la raíz del error cuadrático medio (RMSE) y el error absoluto máximo.
+
+$$
+MAE=\frac{1}{N}\sum_{i=1}^{N}|e_i|.
+$$
+
+$$
+RMSE=\sqrt{\frac{1}{N}\sum_{i=1}^{N}e_i^2}.
+$$
+
+```{r}
+comparacion_sim |>
+  summarise(
+    MAE = mean(error_absoluto),
+    RMSE = sqrt(mean(diferencia^2)),
+    Error_maximo = max(error_absoluto)
+  ) |>
+  gt() |>
+  tab_header(
+    title = "Discrepancias numéricas entre los métodos de simulación"
+  ) |>
+  cols_label(
+    Error_maximo = "Error máximo"
+  ) |>
+  fmt_scientific(
+    columns = everything(),
+    decimals = 4
+  ) |>
+  tab_source_note(
+    source_note = "Fuente: elaboración propia a partir de mx.csv."
+  )
+```
+
+#### Comparación gráfica
+
+```{r}
+ggplot(comparacion_sim,
+       aes(x = Grilla, y = Biseccion)) +
+  geom_point(
+    color = "#21618C",
+    alpha = 0.3,
+    size = 0.8
+  ) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    color = "#C0392B",
+    linetype = "dashed"
+  ) +
+  coord_equal() +
+  labs(
+    title = "Comparación de los tiempos de vida simulados",
+    subtitle = "Inversión de la grilla y método de bisección",
+    x = "Edad simulada mediante inversión",
+    y = "Edad simulada mediante bisección",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+La diagonal representa la coincidencia exacta entre los tiempos de vida obtenidos mediante ambos procedimientos.
+
+```{r}
+ggplot(comparacion_sim,
+       aes(x = Grilla, y = error_absoluto)) +
+  geom_point(
+    color = "#21618C",
+    alpha = 0.4,
+    size = 0.8
+  ) +
+  labs(
+    title = "Discrepancia numérica según la edad simulada",
+    x = "Edad de fallecimiento",
+    y = "Diferencia absoluta",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+Esta comparación evalúa la concordancia entre ambos procedimientos de inversión numérica. No constituye una evaluación del error total del modelo de mortalidad, dado que ambos métodos utilizan la misma aproximación del riesgo acumulado.
+
+### Eficiencia computacional
+
+Los procedimientos considerados presentan diferentes características computacionales. Mientras que la inversión de la grilla utiliza directamente una función interpoladora, el método de bisección requiere realizar sucesivas evaluaciones hasta alcanzar la tolerancia establecida.
+
+Para evaluar estas diferencias, se mide el tiempo de ejecución de ambos procedimientos utilizando los mismos valores objetivo y diferentes tamaños de población.
+
+```{r}
+simular_biseccion <- function(valores) {
+
+  sapply(valores, function(v) {
+
+    biseccion(
+      fun = function(x) H_fun(x) - v,
+      a = 0,
+      b = 100,
+      tol = 1e-6
+    )
+
+  })
+}
+```
+
+```{r}
+tamanios <- c(100, 1000, 5000, 10000)
+
+medir_tiempo <- function(n, repeticiones = 5) {
+
+  valores <- objetivos_H[seq_len(n)]
+
+  tiempo_grilla <- replicate(
+    repeticiones,
+    system.time(H_inv(valores))[["elapsed"]]
+  )
+
+  tiempo_biseccion <- replicate(
+    repeticiones,
+    system.time(
+      simular_biseccion(valores)
+    )[["elapsed"]]
+  )
+
+  tibble(
+    N = n,
+    Grilla = median(tiempo_grilla),
+    Biseccion = median(tiempo_biseccion)
+  )
+}
+
+tiempos <- bind_rows(
+  lapply(tamanios, medir_tiempo)
+)
+```
+
+```{r}
+tiempos |>
+  gt() |>
+  tab_header(
+    title = "Tiempo de ejecución de los métodos numéricos",
+    subtitle = "Mediana de cinco repeticiones, en segundos"
+  ) |>
+  fmt_number(
+    columns = c(Grilla, Biseccion),
+    decimals = 4
+  ) |>
+  tab_source_note(
+    source_note = "Fuente: elaboración propia."
+  )
+```
+
+```{r}
+tiempos |>
+  pivot_longer(
+    cols = -N,
+    names_to = "metodo",
+    values_to = "tiempo"
+  ) |>
+  ggplot(aes(x = N, y = tiempo, color = metodo)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_color_manual(
+    values = c(
+      "Grilla" = "#21618C",
+      "Biseccion" = "#C0392B"
+    )
+  ) +
+  labs(
+    title = "Eficiencia computacional de los métodos de simulación",
+    x = "Tamaño de la población simulada",
+    y = "Tiempo de ejecución (segundos)",
+    color = "Método",
+    caption = "Fuente: elaboración propia."
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+Los tiempos de ejecución permiten evaluar el costo computacional asociado a cada procedimiento y su comportamiento al aumentar el tamaño de la población simulada.
+
+### Análisis descriptivo de la población simulada
+
+Una vez obtenidos los tiempos de vida, se calculan diferentes medidas descriptivas para caracterizar la distribución de las edades de fallecimiento.
+
+Se consideran la media, la mediana, el desvío estándar y diferentes cuantiles de la distribución.
+
+```{r}
+resumen_sim <- comparacion_sim |>
+  select(Grilla, Biseccion) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "metodo",
+    values_to = "edad"
+  ) |>
+  group_by(metodo) |>
+  summarise(
+    Media = mean(edad),
+    Desvio = sd(edad),
+    P10 = quantile(edad, 0.10),
+    Q1 = quantile(edad, 0.25),
+    Mediana = median(edad),
+    Q3 = quantile(edad, 0.75),
+    P90 = quantile(edad, 0.90),
+    .groups = "drop"
+  )
+```
+
+```{r}
+resumen_sim |>
+  gt() |>
+  tab_header(
+    title = "Resumen descriptivo de los tiempos de vida simulados"
+  ) |>
+  cols_label(
+    metodo = "Método",
+    Desvio = "Desvío estándar"
+  ) |>
+  fmt_number(
+    columns = where(is.numeric),
+    decimals = 2
+  ) |>
+  tab_source_note(
+    source_note = "Fuente: elaboración propia a partir de mx.csv."
+  )
+```
+
+La media de los tiempos de vida simulados estima la esperanza de vida condicionada al fallecimiento hasta los 100 años:
+
+$$
+\widehat{\mu}_{MC}
+=\frac{1}{N}\sum_{i=1}^{N}T_i.
+$$
+
+Esta medida no corresponde estrictamente a la esperanza de vida de la población completa, debido al truncamiento aplicado.
+
+#### Comparación de las distribuciones acumuladas
+
+La función de distribución empírica de los tiempos de vida simulados se define como:
+
+$$
+\widehat{F}_N(x)
+=\frac{1}{N}\sum_{i=1}^{N}
+\mathbb{I}(T_i\leq x).
+$$
+
+```{r}
+ggplot() +
+  stat_ecdf(
+    data = tibble(T_sim),
+    aes(x = T_sim, color = "Empírica"),
+    linewidth = 0.8
+  ) +
+  geom_line(
+    data = dist,
+    aes(
+      x = edad,
+      y = F / F_max,
+      color = "Teórica"
+    ),
+    linewidth = 0.8,
+    linetype = "dashed"
+  ) +
+  scale_color_manual(
+    values = c(
+      "Empírica" = "#21618C",
+      "Teórica" = "#C0392B"
+    )
+  ) +
+  labs(
+    title = "Distribución acumulada teórica y empírica",
+    subtitle = "Población simulada de 10.000 individuos",
+    x = "Edad",
+    y = "Probabilidad acumulada",
+    color = "Distribución",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+La comparación permite evaluar gráficamente en qué medida la distribución empírica de los tiempos de vida simulados reproduce la distribución teórica truncada.
+
+### Convergencia de la simulación Monte Carlo
+
+La ley de los grandes números establece que, bajo condiciones adecuadas, la media de las realizaciones simuladas converge a la esperanza de la variable aleatoria.
+
+En nuestro caso:
+
+$$
+\widehat{\mu}_N
+=\frac{1}{N}\sum_{i=1}^{N}T_i
+\xrightarrow{c.s.}
+E[T\mid T\leq100].
+$$
+
+El error estándar del estimador Monte Carlo puede aproximarse mediante:
+
+$$
+EE(\widehat{\mu}_N)
+=\frac{s_T}{\sqrt{N}},
+$$
+
+donde $s_T$ representa el desvío estándar muestral de los tiempos de vida simulados.
+
+#### Cálculo de la esperanza de vida de referencia
+
+La esperanza de vida condicionada al fallecimiento hasta los 100 años se obtiene mediante:
+
+$$
+\mu_{\text{ref}}
+=E[T\mid T\leq100]
+=\int_0^{100}x f_{\text{trunc}}(x)\,dx.
+$$
+
+Para calcular esta integral se reutiliza la regla compuesta de los trapecios desarrollada anteriormente.
+
+```{r}
+mu_ref <- tail(
+  trapecios_acum(g, g * f_trunc),
+  1
+)
+
+mu_ref
+```
+
+Este valor se utiliza como referencia numérica para evaluar las estimaciones obtenidas mediante simulación Monte Carlo.
+
+#### Evaluación para diferentes tamaños de población
+
+Se considera un conjunto de tamaños muestrales crecientes. Para cada tamaño se realizan 200 simulaciones independientes, lo que permite estudiar tanto la precisión como la variabilidad de las estimaciones.
+
+Se utiliza la inversión de la grilla para reducir el costo computacional.
+
+```{r}
+set.seed(1234)
+
+tamanios_mc <- c(
+  100, 500, 1000, 5000, 10000, 50000
+)
+
+B <- 200
+
+simular_poblacion <- function(n) {
+
+  u <- runif(n)
+
+  H_inv(-log1p(-u * F_max))
+}
+```
+
+```{r}
+resultados_mc <- bind_rows(
+
+  lapply(tamanios_mc, function(n) {
+
+    medias <- replicate(
+      B,
+      mean(simular_poblacion(n))
+    )
+
+    tibble(
+      N = n,
+      repeticion = seq_len(B),
+      media = medias
+    )
+
+  })
+
+)
+```
+
+#### Evaluación de las estimaciones
+
+Para cada tamaño de población se calcula la media de las estimaciones, su desvío estándar, el sesgo estimado respecto al valor de referencia y el RMSE.
+
+```{r}
+resumen_mc <- resultados_mc |>
+  group_by(N) |>
+  summarise(
+    Media = mean(media),
+    Sesgo = mean(media) - mu_ref,
+    Desvio = sd(media),
+    RMSE = sqrt(mean((media - mu_ref)^2)),
+    .groups = "drop"
+  )
+```
+
+```{r}
+resumen_mc |>
+  gt() |>
+  tab_header(
+    title = "Convergencia de las estimaciones Monte Carlo",
+    subtitle = "200 repeticiones por tamaño de población"
+  ) |>
+  cols_label(
+    N = "Tamaño",
+    Media = "Media estimada",
+    Sesgo = "Sesgo estimado",
+    Desvio = "Desvío de las estimaciones"
+  ) |>
+  fmt_number(
+    columns = -N,
+    decimals = 5
+  ) |>
+  tab_source_note(
+    source_note = "Fuente: elaboración propia a partir de mx.csv."
+  )
+```
+
+#### Distribución de las estimaciones
+
+```{r}
+ggplot(resultados_mc,
+       aes(x = factor(N), y = media,
+           fill = factor(N))) +
+  geom_boxplot(alpha = 0.8) +
+  geom_hline(
+    yintercept = mu_ref,
+    color = "#C0392B",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  scale_fill_viridis_d(option = "D", end = 0.85) +
+  labs(
+    title = "Variabilidad de las estimaciones Monte Carlo",
+    subtitle = "La línea roja representa la esperanza de referencia",
+    x = "Tamaño de la población simulada",
+    y = "Media de los tiempos de vida",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+#### Convergencia del error Monte Carlo
+
+```{r}
+ggplot(resumen_mc, aes(x = N, y = RMSE)) +
+  geom_line(color = "#21618C", linewidth = 0.8) +
+  geom_point(color = "#21618C", size = 2) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(
+    title = "Convergencia del error Monte Carlo",
+    x = "Tamaño de la población simulada",
+    y = "RMSE",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+Teóricamente, el error estándar de la media disminuye a una tasa proporcional a:
+
+$$
+O(N^{-1/2}).
+$$
+
+Por lo tanto, se espera observar una reducción de la dispersión de las estimaciones y del RMSE al aumentar el tamaño de la población simulada, mientras el error de discretización sea despreciable frente al error Monte Carlo.
+
+
+### Convergencia de la simulación Monte Carlo
+
+La ley de los grandes números establece que, bajo condiciones adecuadas, la media de las realizaciones simuladas converge a la esperanza de la variable aleatoria.
+
+En nuestro caso:
+
+$$
+\widehat{\mu}_N
+=\frac{1}{N}\sum_{i=1}^{N}T_i
+\xrightarrow{c.s.}
+E[T\mid T\leq100].
+$$
+
+El error estándar del estimador Monte Carlo puede aproximarse mediante:
+
+$$
+EE(\widehat{\mu}_N)
+=\frac{s_T}{\sqrt{N}},
+$$
+
+donde $s_T$ representa el desvío estándar muestral de los tiempos de vida simulados.
+
+#### Cálculo de la esperanza de vida de referencia
+
+La esperanza de vida condicionada al fallecimiento hasta los 100 años se obtiene mediante:
+
+$$
+\mu_{\text{ref}}
+=E[T\mid T\leq100]
+=\int_0^{100}x f_{\text{trunc}}(x)\,dx.
+$$
+
+Para calcular esta integral se reutiliza la regla compuesta de los trapecios desarrollada anteriormente.
+
+```{r}
+mu_ref <- tail(
+  trapecios_acum(g, g * f_trunc),
+  1
+)
+
+mu_ref
+```
+
+Este valor se utiliza como referencia numérica para evaluar las estimaciones obtenidas mediante simulación Monte Carlo.
+
+#### Evaluación para diferentes tamaños de población
+
+Se considera un conjunto de tamaños muestrales crecientes. Para cada tamaño se realizan 200 simulaciones independientes, lo que permite estudiar tanto la precisión como la variabilidad de las estimaciones.
+
+Se utiliza la inversión de la grilla para reducir el costo computacional.
+
+```{r}
+set.seed(1234)
+
+tamanios_mc <- c(
+  100, 500, 1000, 5000, 10000, 50000
+)
+
+B <- 200
+
+simular_poblacion <- function(n) {
+
+  u <- runif(n)
+
+  H_inv(-log1p(-u * F_max))
+}
+```
+
+```{r}
+resultados_mc <- bind_rows(
+
+  lapply(tamanios_mc, function(n) {
+
+    medias <- replicate(
+      B,
+      mean(simular_poblacion(n))
+    )
+
+    tibble(
+      N = n,
+      repeticion = seq_len(B),
+      media = medias
+    )
+
+  })
+
+)
+```
+
+#### Evaluación de las estimaciones
+
+Para cada tamaño de población se calcula la media de las estimaciones, su desvío estándar, el sesgo estimado respecto al valor de referencia y el RMSE.
+
+```{r}
+resumen_mc <- resultados_mc |>
+  group_by(N) |>
+  summarise(
+    Media = mean(media),
+    Sesgo = mean(media) - mu_ref,
+    Desvio = sd(media),
+    RMSE = sqrt(mean((media - mu_ref)^2)),
+    .groups = "drop"
+  )
+```
+
+```{r}
+resumen_mc |>
+  gt() |>
+  tab_header(
+    title = "Convergencia de las estimaciones Monte Carlo",
+    subtitle = "200 repeticiones por tamaño de población"
+  ) |>
+  cols_label(
+    N = "Tamaño",
+    Media = "Media estimada",
+    Sesgo = "Sesgo estimado",
+    Desvio = "Desvío de las estimaciones"
+  ) |>
+  fmt_number(
+    columns = -N,
+    decimals = 5
+  ) |>
+  tab_source_note(
+    source_note = "Fuente: elaboración propia a partir de mx.csv."
+  )
+```
+
+#### Distribución de las estimaciones
+
+```{r}
+ggplot(resultados_mc,
+       aes(x = factor(N), y = media,
+           fill = factor(N))) +
+  geom_boxplot(alpha = 0.8) +
+  geom_hline(
+    yintercept = mu_ref,
+    color = "#C0392B",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  scale_fill_viridis_d(option = "D", end = 0.85) +
+  labs(
+    title = "Variabilidad de las estimaciones Monte Carlo",
+    subtitle = "La línea roja representa la esperanza de referencia",
+    x = "Tamaño de la población simulada",
+    y = "Media de los tiempos de vida",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+#### Convergencia del error Monte Carlo
+
+```{r}
+ggplot(resumen_mc, aes(x = N, y = RMSE)) +
+  geom_line(color = "#21618C", linewidth = 0.8) +
+  geom_point(color = "#21618C", size = 2) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(
+    title = "Convergencia del error Monte Carlo",
+    x = "Tamaño de la población simulada",
+    y = "RMSE",
+    caption = "Fuente: elaboración propia a partir de mx.csv."
+  ) +
+  theme_minimal()
+```
+
+Teóricamente, el error estándar de la media disminuye a una tasa proporcional a:
+
+$$
+O(N^{-1/2}).
+$$
+
+Por lo tanto, se espera observar una reducción de la dispersión de las estimaciones y del RMSE al aumentar el tamaño de la población simulada, mientras el error de discretización sea despreciable frente al error Monte Carlo.
+
 
 Identificación de cohortes completas
 
