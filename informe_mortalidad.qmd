@@ -1,7 +1,4 @@
 ---
-title: "Simulación de tiempos de vida a partir de datos de mortalidad"
-subtitle: "Introducción a la Estadística Computacional"
-author: "Guillermo Soria y Carolina Fagundez"
 lang: es
 format:
   pdf:
@@ -10,7 +7,7 @@ format:
     fontsize: 10pt
     papersize: a4
     geometry: [top=18mm, bottom=19mm, left=19mm, right=19mm]
-    number-sections: false
+    number-sections: true
     toc: false
     fig-pos: H
     colorlinks: true
@@ -31,6 +28,63 @@ execute:
   message: false
   error: false
 ---
+
+```{=latex}
+\begin{titlepage}
+\centering
+
+{\Large Universidad de la República\par}
+
+\vspace{0.3cm}
+
+{\large Facultad de Ciencias Económicas y de Administración\par}
+{\large Licenciatura en Estadística\par}
+
+\vspace{2.5cm}
+
+{\Large Introducción a la Estadística Computacional\par}
+
+\vspace{1.5cm}
+
+\rule{\textwidth}{0.5pt}
+
+\vspace{0.6cm}
+
+{\Huge\bfseries Análisis de simulación y técnicas
+computacionales aplicadas a la mortalidad\par}
+
+\vspace{0.6cm}
+
+\rule{\textwidth}{0.5pt}
+
+\vspace{2cm}
+
+{\Large Trabajo final\par}
+
+\vspace{1.5cm}
+
+{\large\textbf{Autores}\par}
+
+\vspace{0.3cm}
+
+{\large Guillermo Soria\par}
+{\large Carolina Fagundez\par}
+
+\vfill
+
+{\large Montevideo, Uruguay\par}
+{\large Diciembre de 2026\par}
+
+\end{titlepage}
+\setcounter{page}{1}
+```
+
+```{=latex}
+\renewcommand{\contentsname}{Tabla de contenidos}
+\setcounter{tocdepth}{2}
+\tableofcontents
+\clearpage
+```
 
 ```{r}
 #| label: calculos
@@ -357,21 +411,13 @@ efecto_din <- comparacion_din |>
 
 ## Resumen ejecutivo
 
-Se estudia la aplicación de métodos de análisis numérico y simulación Monte Carlo a la distribución del tiempo hasta la muerte. A partir de tasas de mortalidad observadas entre los 0 y los 100 años, se construye una función continua mediante splines cúbicos naturales sobre la escala logarítmica. El riesgo acumulado se aproxima por la regla compuesta de los trapecios y se contrasta con cuadratura adaptativa. Posteriormente, se simulan edades de fallecimiento mediante la transformada inversa, comparando la inversión lineal de la grilla con un algoritmo propio de bisección.
-
-En los datos de referencia, la interpolación logarítmica presenta menor error relativo medio que la directa, aunque un RMSE ligeramente superior. La integración con paso de 0,01 años alcanza un error relativo de `r formatC(err_rel_H, format="e", digits=2)` respecto a la referencia a los 100 años. Los dos procedimientos de inversión presentan una discrepancia máxima inferior a $10^{-6}$ años. Las simulaciones muestran una reducción de la variabilidad de la media al aumentar el tamaño muestral.
-
-La metodología se aplica a las cohortes danesas de 1850, 1875 y 1900, distinguiendo hombres y mujeres. Los resultados indican un aumento de la edad media de fallecimiento entre las cohortes seleccionadas y diferencias por sexo. También muestran que la representación de la mortalidad dentro de los intervalos anuales puede modificar sustancialmente las edades simuladas. Las conclusiones se restringen al modelo de mortalidad adoptado y al dominio de observación.
+El presente proyecto propone estudiar el comportamiento de la mortalidad a lo largo del ciclo de vida, analizando cómo varía la tasa de mortalidad en función de la edad a partir de un conjunto de datos proveniente de la Unidad Curricular Demografía. A partir de la exploración y caracterización de estos datos, se buscará identificar los patrones que describen la evolución de la mortalidad en las distintas etapas de la vida. Posteriormente, se utilizará este comportamiento como base para la simulación de datos, con el objetivo de comparar el desempeño de los métodos numéricos y computacionales abordados en el curso frente a datos reales y a los resultados esperados bajo distribuciones teóricas. De esta manera, se pretende vincular los conceptos estudiados en clase con una aplicación práctica, evaluando su utilidad y comportamiento en un contexto de datos demográficos.
 
 ## Presentación del problema
 
 Las tasas de mortalidad se encuentran disponibles para edades discretas, mientras que la edad de fallecimiento es una variable continua. El paso de una curva tabulada a una distribución continua requiere aproximar la mortalidad entre edades observadas y calcular el riesgo acumulado. La elección de estos procedimientos puede afectar tanto la precisión numérica como los resultados de la simulación.
 
 El objetivo general es evaluar métodos computacionales para simular poblaciones y tiempos hasta la muerte. En particular, se busca comparar interpolaciones en la escala original y logarítmica; estudiar la precisión de la integración; contrastar dos procedimientos de inversión numérica; analizar la precisión Monte Carlo y aplicar la metodología a curvas de mortalidad diferenciadas por cohorte y sexo. El interés es tanto computacional como demográfico: distinguir la incertidumbre de simulación de la sensibilidad al modelo de mortalidad.
-
-
-{{< pagebreak >}}
-
 
 ## Metodología utilizada
 
@@ -395,15 +441,11 @@ Se aproxima la inversa con `approxfun()` y se contrasta con bisección aplicada 
 
 **Evaluación y aplicación.** Se simulan 10.000 individuos por población. Se comparan los métodos por MAE, RMSE y diferencia máxima de las edades pareadas. Se estudia la media Monte Carlo con 200 repeticiones por tamaño muestral; su error estándar es $s_T/\sqrt N$ (Fernández Casal et al., 2023). En Dinamarca, se contrasta el spline con el modelo de riesgo constante $h(x)=h_i$ para $i\le x<i+1$. La media de referencia condicional puede calcularse como $[\int_0^{100}S(x)dx-100S(100)]/F(100)$.
 
-
-{{< pagebreak >}}
-
-
 ## Datos utilizados
 
-Se utilizan dos bases proporcionadas por el curso. `mx.csv` contiene 101 pares edad–mortalidad, correspondientes a edades enteras de 0 a 100 años, sin edades duplicadas ni valores faltantes. Es la base de referencia para desarrollar y contrastar los métodos. La procedencia demográfica específica de esta serie no está identificada en el archivo.
+Se utilizan una base teórica proporcionada por el curso de Demografía `mx.csv` la cual contiene 101 pares edad–mortalidad, correspondientes a edades enteras de 0 a 100 años, sin edades duplicadas ni valores faltantes. Es la base de referencia para desarrollar y contrastar los métodos.
 
-`mxc_dinamarca.rds` contiene tasas centrales de mortalidad por edad, sexo y cohorte de nacimiento de Dinamarca (archivo original `mxc.txt`, última modificación: 22 de marzo de 2022). Se identifican `r nrow(cohortes_completas)` cohortes con tasas positivas y completas para hombres, mujeres y total entre 0 y 100 años. Se seleccionan 1850, 1875 y 1900, separadas por 25 años, y se analiza cada sexo por separado. Las tasas centrales se interpretan como aproximaciones del riesgo instantáneo, no como probabilidades anuales de muerte.
+`mxc_dinamarca.rds` , por otra parte, es una base de datos obtenida de la pagina <https://www.mortality.org/> . Esta base contiene tasas centrales de mortalidad por edad, sexo y cohorte de nacimiento de Dinamarca. Se identifican `r nrow(cohortes_completas)` cohortes con tasas positivas y completas para hombres, mujeres y total entre 0 y 100 años. Se seleccionan 1850, 1875 y 1900, separadas por 25 años, y se analiza cada sexo por separado. Las tasas centrales se interpretan como aproximaciones del riesgo instantáneo, no como probabilidades anuales de muerte.
 
 ## Resultados
 
@@ -422,7 +464,7 @@ tabla(desc,"Estadísticos descriptivos de las tasas de mortalidad",digits=5)
 #| label: fig-mortalidad
 #| fig-cap: "Mortalidad por edad en escala original y logarítmica. Fuente: elaboración propia a partir de mx.csv."
 #| fig-width: 7
-#| fig-height: 2.35
+#| fig-height: 2.5
 observada <- bind_rows(
   transmute(datos,edad,valor=h,escala="Escala original"),
   transmute(datos,edad,valor=log10(h),escala="Escala logarítmica: log10(h)")) |>
@@ -435,10 +477,6 @@ ggplot(observada,aes(edad,valor)) +
 
 La media de las tasas (0,06352) supera ampliamente a la mediana (0,00775), lo que refleja su asimetría y heterogeneidad por edad. Se observa una caída pronunciada durante los primeros años, estabilidad relativa en edades intermedias y un aumento hacia la vejez. La escala logarítmica distingue mejor las variaciones de pequeña magnitud y muestra un crecimiento aproximadamente exponencial en edades adultas avanzadas. Estos estadísticos asignan igual peso a cada edad; no representan la mortalidad promedio de una población.
 
-
-{{< pagebreak >}}
-
-
 ### Interpolación mediante splines cúbicos
 
 Ambos splines reproducen los nodos observados y muestran curvas muy próximas a escala global. La escala logarítmica permite apreciar mejor sus diferencias en edades de baja mortalidad. La elección del spline logarítmico se fundamenta en su positividad y se contrasta con la validación cruzada.
@@ -447,7 +485,7 @@ Ambos splines reproducen los nodos observados y muestran curvas muy próximas a 
 #| label: fig-splines
 #| fig-cap: "Comparación de splines naturales en ambas escalas de representación. Fuente: elaboración propia a partir de mx.csv."
 #| fig-width: 7
-#| fig-height: 2.4
+#| fig-height: 2.5
 curvas_panel <- bind_rows(
   transmute(comparacion_splines,edad,metodo,valor=h,escala="Escala original"),
   transmute(filter(comparacion_splines,h>0),edad,metodo,valor=log10(h),
@@ -471,17 +509,13 @@ tabla(loo_res |> transmute(Método=metodo,
 #| label: fig-error-loo
 #| fig-cap: "Error relativo de interpolación por edad. Fuente: elaboración propia a partir de mx.csv."
 #| fig-width: 7
-#| fig-height: 2.25
+#| fig-height: 2.5
 ggplot(cv_largo,aes(edad,error_rel,color=metodo)) +
   geom_line(linewidth=.6) + scale_color_manual(values=c(Directa=rojo,Logarítmica=azul)) +
   labs(x="Edad (años)",y="Error relativo (%)",color=NULL)
 ```
 
 El spline directo obtiene un RMSE de 0,006744, inferior a 0,006904 del logarítmico. Sin embargo, el MAPE se reduce de 11,38 % a 11,19 % al transformar los datos. Ningún método domina uniformemente: el error relativo varía entre edades. Se selecciona la escala logarítmica por su garantía de positividad y su desempeño relativo ligeramente favorable, sin atribuirle superioridad general.
-
-
-{{< pagebreak >}}
-
 
 ### Integración numérica y distribución del tiempo hasta la muerte
 
@@ -491,7 +525,7 @@ La regla de los trapecios aproxima el riesgo acumulado a los 100 años en `r spr
 #| label: fig-riesgo
 #| fig-cap: "Riesgo acumulado estimado mediante trapecios. Fuente: elaboración propia a partir de mx.csv."
 #| fig-width: 7
-#| fig-height: 1.9
+#| fig-height: 2.5
 ggplot(dist,aes(edad,H)) + geom_line(color=azul,linewidth=.75) +
   labs(x="Edad (años)",y="H(x)")
 ```
@@ -513,10 +547,6 @@ dist |> select(edad,H,S,F,f) |>
 
 El riesgo acumulado aumenta y la supervivencia disminuye, en particular durante la infancia y las edades avanzadas. La densidad muestra una elevada concentración inicial y un segundo máximo en edades avanzadas. Se estima que el 99,7367 % de los individuos fallece hasta los 100 años y el 0,2633 % sobrevive más allá de ese límite. La simulación se restringe al primer evento, evitando extrapolar la mortalidad.
 
-
-{{< pagebreak >}}
-
-
 ### Simulación Monte Carlo y bisección
 
 Las edades simuladas reproducen la estructura de la densidad condicionada: concentración de fallecimientos en las primeras edades y en edades avanzadas. La distribución acumulada empírica sigue de cerca la distribución de referencia. La media simulada es `r sprintf("%.2f",mean(T_sim))` años, frente a `r sprintf("%.2f",mu_ref)` de referencia, y la mediana simulada es `r sprintf("%.2f",median(T_sim))` años. Todas estas medidas corresponden a tiempos de vida condicionados a fallecer hasta los 100 años.
@@ -525,7 +555,7 @@ Las edades simuladas reproducen la estructura de la densidad condicionada: conce
 #| label: fig-histograma
 #| fig-cap: "Edades simuladas (N = 10.000) y densidad condicional de referencia (línea roja). Fuente: elaboración propia a partir de mx.csv."
 #| fig-width: 7
-#| fig-height: 2.0
+#| fig-height: 2.3
 ggplot(data.frame(T_sim),aes(T_sim)) +
   geom_histogram(aes(y=after_stat(density)),bins=50,fill="#94A3B8",color="white") +
   geom_line(data=dist,aes(edad,f_trunc),inherit.aes=FALSE,color=rojo,linewidth=.8) +
@@ -536,7 +566,7 @@ ggplot(data.frame(T_sim),aes(T_sim)) +
 #| label: fig-ecdf
 #| fig-cap: "Distribución acumulada empírica y de referencia, condicionadas al fallecimiento hasta los 100 años. Fuente: elaboración propia a partir de mx.csv."
 #| fig-width: 7
-#| fig-height: 2.0
+#| fig-height: 2.3
 ggplot() + stat_ecdf(data=data.frame(T_sim),aes(T_sim,color="Empírica"),linewidth=.65) +
   geom_line(data=dist,aes(edad,F_trunc,color="Referencia"),linewidth=.65,linetype="dashed") +
   scale_color_manual(values=c(Empírica=azul,Referencia=rojo)) +
@@ -553,10 +583,6 @@ tabla(prec_sim |> transmute(MAE=sprintf("%.4e",MAE),
 
 La discrepancia máxima es de $7,45\times10^{-7}$ años, inferior a la tolerancia de bisección. Esto verifica la concordancia numérica entre las inversiones de la misma grilla; no mide el error de aproximación de la mortalidad. La inversión directa evita realizar una búsqueda iterativa por individuo, por lo que ofrece una alternativa computacionalmente más sencilla para poblaciones numerosas.
 
-
-{{< pagebreak >}}
-
-
 ### Convergencia Monte Carlo
 
 Para 200 repeticiones por tamaño de población, la dispersión de las medias disminuye al aumentar $N$. El RMSE pasa de 3,55 años para $N=100$ a 0,15 años para $N=50.000$, lo que resulta consistente con la reducción del error estándar a una tasa $N^{-1/2}$. Las estimaciones se concentran alrededor de la media condicional de referencia de `r sprintf("%.2f",mu_ref)` años. La variabilidad restante corresponde al error de simulación bajo la distribución numérica adoptada.
@@ -565,7 +591,7 @@ Para 200 repeticiones por tamaño de población, la dispersión de las medias di
 #| label: fig-montecarlo
 #| fig-cap: "Variabilidad de la media Monte Carlo; 200 repeticiones por tamaño. La línea roja indica la referencia. Fuente: elaboración propia a partir de mx.csv."
 #| fig-width: 7
-#| fig-height: 2.55
+#| fig-height: 2.75
 ggplot(resultados_mc,aes(factor(N),media,fill=factor(N))) +
   geom_boxplot(alpha=.8,outlier.size=.6) +
   geom_hline(yintercept=mu_ref,color=rojo,linetype="dashed",linewidth=.7) +
@@ -582,15 +608,11 @@ Las curvas de tasas observadas permiten examinar la evolución de la mortalidad 
 #| label: fig-din-tasas
 #| fig-cap: "Tasas observadas por cohorte y sexo en Dinamarca. Fuente: elaboración propia con datos de mortalidad de Dinamarca."
 #| fig-width: 7
-#| fig-height: 2.4
+#| fig-height: 2.5
 ggplot(din_sel,aes(edad,h,color=sexo)) + geom_line(linewidth=.65) +
   scale_y_log10() + scale_color_manual(values=col_sexo) + facet_wrap(~año) +
   labs(x="Edad (años)",y="Tasa (escala log)",color=NULL)
 ```
-
-
-{{< pagebreak >}}
-
 
 ### Dinamarca: supervivencia e indicadores demográficos
 
@@ -600,7 +622,7 @@ En las cohortes seleccionadas, la supervivencia a edades avanzadas aumenta y la 
 #| label: fig-din-supervivencia
 #| fig-cap: "Supervivencia sin condicionar, spline logarítmico por cohorte y sexo. Fuente: elaboración propia con datos de mortalidad de Dinamarca."
 #| fig-width: 7
-#| fig-height: 2.15
+#| fig-height: 2.5
 ggplot(modelos_spline_din,aes(edad,S,color=sexo)) +
   geom_line(linewidth=.7) + facet_wrap(~año) +
   scale_color_manual(values=col_sexo) + labs(x="Edad (años)",y="S(x)",color=NULL)
@@ -628,10 +650,6 @@ tabla(sensibilidad,"Sensibilidad a la representación de la mortalidad (años)",
 
 El spline produce medias de fallecimiento entre 4,55 y 6,39 años superiores a las obtenidas bajo riesgo constante por intervalos anuales. Las diferencias pareadas superan ampliamente su error estándar Monte Carlo; reflejan sensibilidad a la representación de la mortalidad, no necesariamente una mejora del ajuste a la realidad.
 
-
-{{< pagebreak >}}
-
-
 ## Discusión y alcance de los resultados
 
 La aplicación muestra la importancia de distinguir tres fuentes de discrepancia. La primera es la aproximación de la mortalidad entre edades observadas. La validación LOO no establece una superioridad uniforme del spline logarítmico, pero respalda su uso junto con la garantía matemática de positividad. Esta propiedad es relevante para construir un riesgo acumulado creciente y una distribución válida en el intervalo estudiado. La validación retira edades enteras y, por tanto, no permite comprobar directamente el comportamiento de la mortalidad a edades fraccionarias.
@@ -642,47 +660,44 @@ La tercera fuente es la variabilidad Monte Carlo. El aumento del tamaño muestra
 
 Existen limitaciones adicionales. Las tasas centrales se utilizan como aproximaciones del riesgo instantáneo; en particular, su interpretación en edades tempranas requiere cautela. Los resultados están condicionados al fallecimiento hasta los 100 años, por lo que la media simulada no es estrictamente la esperanza de vida completa. Las cohortes danesas se seleccionaron por cobertura y comparabilidad, y las conclusiones no son generalizables a todas las cohortes o poblaciones. No se dispone de exposiciones ni conteos de defunciones para cuantificar la incertidumbre de las tasas. Los errores estándar calculados reflejan únicamente la precisión Monte Carlo bajo el modelo.
 
-## Conclusiones y futuros pasos
+## Conclusiones
 
 La combinación de splines cúbicos, integración numérica, simulación Monte Carlo y bisección proporciona un procedimiento coherente para generar tiempos de vida a partir de curvas de mortalidad discretas. La transformación logarítmica garantiza tasas interpoladas positivas y presenta un desempeño relativo ligeramente favorable. La regla de los trapecios ofrece una aproximación precisa para el paso seleccionado y la bisección reproduce la inversión de la grilla dentro de la tolerancia establecida. La precisión de las medias simuladas mejora con el tamaño de la población.
 
 La aplicación a Dinamarca permite observar un aumento de los tiempos de vida entre las cohortes estudiadas, así como diferencias por sexo y sensibilidad a la representación de las tasas. Como líneas futuras se propone evaluar alternativas que respeten las tasas promedio por intervalo, estudiar la mortalidad más allá de los 100 años, incorporar exposiciones para cuantificar la incertidumbre y extender el análisis a otras cohortes. Desde el punto de vista computacional, se podría comparar la bisección con `uniroot()` y desarrollar un spline propio.
 
-
 {{< pagebreak >}}
 
+## Referencias
 
-## Referencias bibliográficas
+### Bibliografía
 
-Álvarez-Vaz, R., y Bermúdez, G. (2026). *Raíces de funciones (root finding)* [Diapositivas de clase]. Introducción a la Estadística Computacional, Licenciatura en Estadística, Universidad de la República.
+- Álvarez-Vaz, R., & Bermúdez, G. (2026). *Raíces de funciones (root finding)* \[Diapositivas de clase\]. Introducción a la Estadística Computacional, Universidad de la República.
 
-Fernández Casal, R., Cao, R., y Costa, J. (2023). *Técnicas de simulación y remuestreo* (edición de enero de 2023; impresión de marzo de 2025). Material bibliográfico del curso.
+- Fernández Casal, R., Cao, R., & Costa, J. (2023). *Técnicas de simulación y remuestreo*. Edición de enero de 2023, impresión de marzo de 2025.
 
-Gentle, J. E. (2009). *Computational statistics*. Springer. https://doi.org/10.1007/978-0-387-98144-4
+- Gentle, J. E. (2009). *Computational statistics*. Springer. <https://doi.org/10.1007/978-0-387-98144-4>
 
-Robert, C. P., y Casella, G. (2010). *Introducing Monte Carlo methods with R*. Springer. https://doi.org/10.1007/978-1-4419-1576-4
+- Jones, O., Maillardet, R., & Robinson, A. (2014). *Introduction to scientific programming and simulation using R* (2.ª ed.). CRC Press.
 
-### Datos
+- Robert, C. P., & Casella, G. (2010). *Introducing Monte Carlo methods with R*. Springer. <https://doi.org/10.1007/978-1-4419-1576-4>
 
-*mx.csv* [Conjunto de datos]. Material proporcionado por el curso de Introducción a la Estadística Computacional.
+- Scavino, M., & Álvarez-Vaz, R. (2026). *Introducción a la Estadística Computacional: Notas de curso* (Versión 2026). Facultad de Ciencias Económicas y de Administración, Universidad de la República.
 
-*Denmark, Death rates (cohort 1x1)* [Conjunto de datos, última modificación: 22 de marzo de 2022]. Archivo `mxc.txt`, versión procesada `mxc_dinamarca.rds`, proporcionado por el curso.
+### Fuentes de datos
 
-### Software
+- *mx.csv* \[Conjunto de datos\]. Material proporcionado por el curso de Demografía.
 
-Se utilizó R y los paquetes dplyr, tidyr, ggplot2 y knitr. Se incluyen a continuación las referencias que devuelve `citation()` en el entorno de ejecución.
+- *Denmark, Death rates (cohort 1x1)* \[Conjunto de datos\]. Human Mortality Database (HMD). (2022).
 
-```{r}
-#| label: referencias-software
-#| results: asis
-# Se utilizan las referencias oficiales de la versión instalada.
-for (pkg in c("R","dplyr","tidyr","ggplot2","knitr")) {
-  cita <- if (pkg=="R") citation() else citation(pkg)
-  for (i in seq_along(cita)) {
-    texto <- paste(format(cita[i],style="text"),collapse=" ")
-    cat(texto,"\n\n",sep="")
-  }
-}
-```
+### Librerías
 
-*El apéndice de código R se entrega en un documento separado y no integra el límite de páginas del informe.*
+- R Core Team. (2024). *R: A language and environment for statistical computing*. R Foundation for Statistical Computing, Vienna, Austria. <https://www.R-project.org/>
+
+- Iannone, R., Cheng, J., Schloerke, B., Haughton, S., Hughes, E., Lauer, A., François, R., Seo, J., Brevoort, K., & Roy, O. (2026). *gt: Easily create presentation-ready display tables* (R package version 1.3.0). <https://CRAN.R-project.org/package=gt>
+
+- Sievert, C. (2020). *Interactive web-based data visualization with R, plotly, and shiny*. Chapman & Hall/CRC.
+
+- Wickham, H., Averick, M., Bryan, J., Chang, W., McGowan, L. D., François, R., Grolemund, G., Hayes, A., Henry, L., Hester, J., Kuhn, M., Pedersen, T. L., Miller, E., Bache, S. M., Müller, K., Ooms, J., Robinson, D., Seidel, D. P., Spinu, V., Takahashi, K., Vaughan, D., Wilke, C., Woo, K., & Yutani, H. (2019). Welcome to the tidyverse. *Journal of Open Source Software, 4*(43), 1686. <https://doi.org/10.21105/joss.01686>
+
+- Xie, Y. (2015). *Dynamic documents with R and knitr* (2.ª ed.). Chapman & Hall/CRC.
