@@ -1,0 +1,688 @@
+---
+title: "Simulación de tiempos de vida a partir de datos de mortalidad"
+subtitle: "Introducción a la Estadística Computacional"
+author: "Guillermo Soria y Carolina Fagundez"
+lang: es
+format:
+  pdf:
+    documentclass: article
+    pdf-engine: xelatex
+    fontsize: 10pt
+    papersize: a4
+    geometry: [top=18mm, bottom=19mm, left=19mm, right=19mm]
+    number-sections: false
+    toc: false
+    fig-pos: H
+    colorlinks: true
+    include-in-header:
+      text: |
+        \usepackage{booktabs}
+        \usepackage{float}
+        \setlength{\parindent}{0pt}
+        \setlength{\parskip}{4pt}
+        \setlength{\textfloatsep}{6pt}
+        \setlength{\intextsep}{6pt}
+        \setlength{\abovecaptionskip}{4pt}
+        \setlength{\belowcaptionskip}{2pt}
+        \setlength{\tabcolsep}{3.5pt}
+execute:
+  echo: false
+  warning: false
+  message: false
+  error: false
+---
+
+```{r}
+#| label: calculos
+#| include: false
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Estilo común para las figuras estáticas del informe
+azul <- "#21618C"
+rojo <- "#C0392B"
+verde <- "#148F77"
+fuente_mx <- "Fuente: elaboración propia a partir de mx.csv."
+fuente_din <- "Fuente: elaboración propia con datos de mortalidad de Dinamarca."
+theme_set(theme_minimal(base_size = 10))
+theme_update(legend.position = "bottom", plot.caption = element_text(size = 8),
+             plot.title = element_text(size = 11, face = "bold"))
+
+# Tablas compactas para PDF, con título y fuente
+# El título y la fuente integran la leyenda de cada tabla.
+tabla <- function(x, titulo, fuente = fuente_mx, digits = 3) {
+  knitr::kable(x, caption = paste(titulo, fuente, sep = ". "),
+               booktabs = TRUE, digits = digits, row.names = FALSE)
+}
+
+# Datos y splines
+datos <- read.csv("mx.csv") |> arrange(edad) |> mutate(log_h = log(h))
+stopifnot(nrow(datos) == 101, all(datos$edad == 0:100),
+          all(is.finite(datos$h) & datos$h > 0))
+spline_natural <- splinefun(datos$edad, datos$h, method = "natural")
+spline_log <- splinefun(datos$edad, datos$log_h, method = "natural")
+h_interp <- function(x) exp(spline_log(x))
+paso <- 0.01
+g <- seq(0, 100, by = paso)
+comparacion_splines <- data.frame(edad = g,
+                                 Directa = spline_natural(g),
+                                 Logaritmica = h_interp(g)) |>
+  pivot_longer(-edad, names_to = "metodo", values_to = "h") |>
+  mutate(metodo = recode(metodo, Logaritmica = "Logarítmica"))
+# Verificaciones no impresas en el cuerpo del informe
+nodos <- datos$edad[-c(1, nrow(datos))]
+eps <- 1e-8
+stopifnot(max(abs(spline_log(datos$edad) - datos$log_h)) < 1e-10,
+          max(abs(h_interp(datos$edad) - datos$h)) < 1e-10,
+          max(abs(spline_log(c(0,100), deriv = 2))) < 1e-10,
+          all(h_interp(g) > 0))
+suavidad <- sapply(1:2, function(k) {
+  max(abs(spline_log(nodos-eps, deriv=k) - spline_log(nodos+eps, deriv=k)))
+})
+
+# Validación cruzada LOO, solo nodos interiores
+loo <- function(i, log_scale = FALSE) {
+  if (log_scale) {
+    exp(splinefun(datos$edad[-i], log(datos$h[-i]),
+                  method = "natural")(datos$edad[i]))
+  } else {
+    splinefun(datos$edad[-i], datos$h[-i],
+              method = "natural")(datos$edad[i])
+  }
+}
+idx <- 2:(nrow(datos)-1)
+cv <- data.frame(edad = datos$edad[idx], real = datos$h[idx],
+                 Directa = vapply(idx, loo, numeric(1), log_scale = FALSE),
+                 Logaritmica = vapply(idx, loo, numeric(1), log_scale = TRUE))
+cv_largo <- cv |> pivot_longer(c(Directa, Logaritmica),
+                               names_to = "metodo", values_to = "estimado") |>
+  mutate(metodo = recode(metodo, Logaritmica = "Logarítmica"),
+         error_rel = 100 * abs(estimado - real) / real)
+loo_res <- cv_largo |> group_by(metodo) |>
+  summarise(RMSE = sqrt(mean((estimado-real)^2)),
+            MAPE = mean(error_rel), .groups = "drop")
+
+# Regla compuesta de los trapecios y referencia adaptativa por tramos
+trapecios_acum <- function(x, y) {
+  delta <- diff(x)
+  areas <- (y[-length(y)] + y[-1]) / 2 * delta
+  c(0, cumsum(areas))
+}
+h_g <- h_interp(g)
+H_g <- trapecios_acum(g, h_g)
+stopifnot(H_g[1] == 0, all(diff(H_g) > 0))
+x <- datos$edad
+integrales <- sapply(seq_len(length(x)-1), function(i) {
+  integrate(h_interp, lower=x[i], upper=x[i+1],
+            rel.tol=1e-10, abs.tol=1e-12)$value
+})
+H_ref <- sum(integrales)
+H_trapecios <- tail(H_g, 1)
+err_H <- abs(H_trapecios - H_ref)
+err_rel_H <- err_H / H_ref
+pasos <- c(1,0.5,0.1,0.05,0.01,0.005,0.001)
+comparacion_integracion <- data.frame(paso = pasos,
+  H_trapecios = sapply(pasos, function(p) {
+    grilla <- seq(0,100,by=p)
+    tail(trapecios_acum(grilla,h_interp(grilla)),1)
+  })) |> mutate(error_absoluto = abs(H_trapecios-H_ref),
+                error_relativo = error_absoluto/H_ref)
+
+# Distribución y truncamiento
+S_g <- exp(-H_g)
+F_g <- 1-S_g
+f_g <- h_g*S_g
+F_max <- tail(F_g,1)
+S_max <- tail(S_g,1)
+F_trunc <- F_g/F_max
+f_trunc <- f_g/F_max
+dist <- data.frame(edad=g,H=H_g,S=S_g,F=F_g,f=f_g,
+                   F_trunc=F_trunc,f_trunc=f_trunc)
+
+# Simulación mediante inversión de la grilla y bisección
+H_inv <- approxfun(H_g,g,method="linear")
+H_fun <- approxfun(g,H_g,method="linear")
+set.seed(1234)
+N <- 10000
+U <- runif(N)
+objetivos_H <- -log1p(-U*F_max)
+T_sim <- H_inv(objetivos_H)
+
+biseccion <- function(fun, a, b,
+                      tol = 1e-6,
+                      max_iter = 100) {
+
+  fa <- fun(a)
+  fb <- fun(b)
+
+  if (fa == 0) return(a)
+  if (fb == 0) return(b)
+
+  if (fa * fb > 0) {
+    stop("El intervalo no presenta cambio de signo")
+  }
+
+  for (i in seq_len(max_iter)) {
+
+    m <- (a + b) / 2
+    fm <- fun(m)
+
+    if (fm == 0 || (b - a) / 2 <= tol) {
+      return(m)
+    }
+
+    if (fa * fm < 0) {
+      b <- m
+    } else {
+      a <- m
+      fa <- fm
+    }
+  }
+
+  warning("Se alcanzó el máximo de iteraciones")
+
+  (a + b) / 2
+}
+
+T_bis <- vapply(objetivos_H, function(v) {
+  biseccion(function(x) H_fun(x)-v, a=0,b=100,tol=1e-6)
+}, numeric(1))
+comparacion_sim <- data.frame(Grilla=T_sim,Biseccion=T_bis) |>
+  mutate(diferencia=Grilla-Biseccion,error_absoluto=abs(diferencia))
+prec_sim <- comparacion_sim |> summarise(
+  MAE=mean(error_absoluto), RMSE=sqrt(mean(diferencia^2)),
+  Error_maximo=max(error_absoluto))
+
+# Convergencia de Monte Carlo
+mu_ref <- tail(trapecios_acum(g,g*f_trunc),1)
+set.seed(1234)
+tamanios_mc <- c(100,500,1000,5000,10000,50000)
+B <- 200
+simular_poblacion <- function(n) H_inv(-log1p(-runif(n)*F_max))
+resultados_mc <- bind_rows(lapply(tamanios_mc,function(n) {
+  data.frame(N=n,repeticion=seq_len(B),
+             media=replicate(B,mean(simular_poblacion(n))))
+}))
+resumen_mc <- resultados_mc |> group_by(N) |>
+  summarise(Media=mean(media), Sesgo=mean(media)-mu_ref,
+            Desvio=sd(media), RMSE=sqrt(mean((media-mu_ref)^2)),
+            .groups="drop")
+
+# Dinamarca: limpieza, cobertura y selección de cohortes
+dinamarca <- readRDS("mxc_dinamarca.rds") |>
+  mutate(edad = as.numeric(sub("\\+", "", edad))) |>
+  filter(!is.na(año), between(edad, 0, 100)) |>
+  arrange(año, edad)
+
+stopifnot(!anyDuplicated(dinamarca[c("año", "edad")]))
+
+# Datos en formato largo, diferenciados por sexo
+
+dinamarca_largo <- dinamarca |>
+  pivot_longer(c(mujer, hombre, total),
+               names_to = "sexo", values_to = "h") |>
+  mutate(sexo = recode(sexo, mujer = "Mujeres",
+                        hombre = "Hombres", total = "Total"))
+
+cobertura_din <- dinamarca_largo |>
+  group_by(año, sexo) |>
+  summarise(n_edades = n_distinct(edad[is.finite(h) & h > 0]),
+            .groups = "drop")
+
+cohortes_completas <- cobertura_din |>
+  group_by(año) |>
+  summarise(completa = n() == 3 && all(n_edades == 101),
+            .groups = "drop") |>
+  filter(completa)
+
+
+cohortes_sel <- c(1850, 1875, 1900)
+stopifnot(all(cohortes_sel %in% cohortes_completas$año))
+
+din_sel <- dinamarca_largo |>
+  filter(año %in% cohortes_sel, sexo != "Total") |>
+  arrange(año, sexo, edad)
+
+col_sexo <- c("Mujeres" = "#148F77", "Hombres" = "#21618C")
+
+
+# Reutiliza trapecios_acum() y biseccion() de las secciones anteriores.
+construir_modelo_din <- function(base, metodo = "Spline", paso = 0.01) {
+  base <- arrange(base, edad)
+  x <- base$edad
+  y <- base$h
+  stopifnot(length(x) == 101, all(x == 0:100),
+            all(is.finite(y) & y > 0))
+
+  grilla <- seq(0, 100, by = paso)
+
+  if (metodo == "Spline") {
+    log_spline <- splinefun(x, log(y), method = "natural")
+    h <- exp(log_spline(grilla))
+    H <- trapecios_acum(grilla, h)
+  } else if (metodo == "Original") {
+    H_nodos <- c(0, cumsum(y[-length(y)] * diff(x)))
+    H <- approx(x, H_nodos, xout = grilla)$y
+    idx <- findInterval(grilla, x, rightmost.closed = TRUE)
+    h <- y[idx]
+  } else {
+    stop("Método desconocido")
+  }
+
+  S <- exp(-H)
+  F <- -expm1(-H)
+  f <- h * S
+  F_max <- tail(F, 1)
+  stopifnot(all(diff(H) > 0), F_max > 0)
+
+  data.frame(edad = grilla, h = h, H = H, S = S, F = F, f = f,
+         F_trunc = F / F_max, f_trunc = f / F_max)
+}
+
+# Un modelo por cohorte, sexo y método de aproximación
+modelos_din <- din_sel |>
+  group_by(año, sexo) |>
+  group_modify(~ bind_rows(
+    construir_modelo_din(.x, "Spline") |> mutate(modelo = "Spline"),
+    construir_modelo_din(.x, "Original") |> mutate(modelo = "Original")
+  )) |>
+  ungroup()
+
+modelos_spline_din <- modelos_din |> filter(modelo == "Spline")
+set.seed(1234)
+N_din <- 10000
+U_din <- runif(N_din)
+
+simular_din <- function(base, u, modelo) {
+  base <- arrange(base, edad)
+  objetivo <- -log1p(-u * tail(base$F, 1))
+  H_inv_din <- approxfun(base$H, base$edad, method = "linear")
+  t_grilla <- H_inv_din(objetivo)
+
+  # Bisección solo para el modelo interpolado
+  t_bis <- rep(NA_real_, length(u))
+  if (modelo == "Spline") {
+    H_fun_din <- approxfun(base$edad, base$H, method = "linear")
+    t_bis <- vapply(objetivo, function(v) {
+      biseccion(function(t) H_fun_din(t) - v,
+                a = 0, b = 100, tol = 1e-6)
+    }, numeric(1))
+  }
+
+  data.frame(individuo = seq_along(u), T = t_grilla, T_bis = t_bis)
+}
+
+sim_din <- modelos_din |>
+  group_by(año, sexo, modelo) |>
+  group_modify(~ simular_din(.x, U_din, .y$modelo[[1]])) |>
+  ungroup()
+
+sim_spline_din <- sim_din |> filter(modelo == "Spline")
+stopifnot(all(is.finite(sim_din$T)), all(between(sim_din$T, 0, 100)),
+          all(is.finite(sim_spline_din$T_bis)))
+ref_din <- modelos_din |>
+  group_by(año, sexo, modelo) |>
+  summarise(
+    S100 = last(S),
+    Media_ref = (last(trapecios_acum(edad, S)) - 100 * S100) / last(F),
+    S65 = approx(edad, S, xout = 65)$y,
+    S80 = approx(edad, S, xout = 80)$y,
+    .groups = "drop"
+  )
+
+resumen_din <- sim_din |>
+  group_by(año, sexo, modelo) |>
+  summarise(Media = mean(T), Mediana = median(T), Desvio = sd(T),
+            P10 = quantile(T, 0.10), P90 = quantile(T, 0.90),
+            EE_MC = sd(T) / sqrt(n()), .groups = "drop") |>
+  left_join(ref_din, by = c("año", "sexo", "modelo")) |>
+  mutate(Diferencia_ref = Media - Media_ref)
+
+
+# Diferencias pareadas entre los tiempos simulados
+comparacion_din <- sim_din |>
+  dplyr::select(año, sexo, individuo, modelo, T) |>
+  pivot_wider(names_from = modelo, values_from = T) |>
+  mutate(diferencia = Spline - Original)
+
+efecto_din <- comparacion_din |>
+  group_by(año, sexo) |>
+  summarise(Media_original = mean(Original), Media_spline = mean(Spline),
+            Diferencia_media = mean(diferencia),
+            MAE = mean(abs(diferencia)),
+            EE_diferencia = sd(diferencia) / sqrt(n()),
+            .groups = "drop")
+```
+
+## Resumen ejecutivo
+
+Se estudia la aplicación de métodos de análisis numérico y simulación Monte Carlo a la distribución del tiempo hasta la muerte. A partir de tasas de mortalidad observadas entre los 0 y los 100 años, se construye una función continua mediante splines cúbicos naturales sobre la escala logarítmica. El riesgo acumulado se aproxima por la regla compuesta de los trapecios y se contrasta con cuadratura adaptativa. Posteriormente, se simulan edades de fallecimiento mediante la transformada inversa, comparando la inversión lineal de la grilla con un algoritmo propio de bisección.
+
+En los datos de referencia, la interpolación logarítmica presenta menor error relativo medio que la directa, aunque un RMSE ligeramente superior. La integración con paso de 0,01 años alcanza un error relativo de `r formatC(err_rel_H, format="e", digits=2)` respecto a la referencia a los 100 años. Los dos procedimientos de inversión presentan una discrepancia máxima inferior a $10^{-6}$ años. Las simulaciones muestran una reducción de la variabilidad de la media al aumentar el tamaño muestral.
+
+La metodología se aplica a las cohortes danesas de 1850, 1875 y 1900, distinguiendo hombres y mujeres. Los resultados indican un aumento de la edad media de fallecimiento entre las cohortes seleccionadas y diferencias por sexo. También muestran que la representación de la mortalidad dentro de los intervalos anuales puede modificar sustancialmente las edades simuladas. Las conclusiones se restringen al modelo de mortalidad adoptado y al dominio de observación.
+
+## Presentación del problema
+
+Las tasas de mortalidad se encuentran disponibles para edades discretas, mientras que la edad de fallecimiento es una variable continua. El paso de una curva tabulada a una distribución continua requiere aproximar la mortalidad entre edades observadas y calcular el riesgo acumulado. La elección de estos procedimientos puede afectar tanto la precisión numérica como los resultados de la simulación.
+
+El objetivo general es evaluar métodos computacionales para simular poblaciones y tiempos hasta la muerte. En particular, se busca comparar interpolaciones en la escala original y logarítmica; estudiar la precisión de la integración; contrastar dos procedimientos de inversión numérica; analizar la precisión Monte Carlo y aplicar la metodología a curvas de mortalidad diferenciadas por cohorte y sexo. El interés es tanto computacional como demográfico: distinguir la incertidumbre de simulación de la sensibilidad al modelo de mortalidad.
+
+
+{{< pagebreak >}}
+
+
+## Metodología utilizada
+
+**Interpolación.** Para los nodos $(x_i,h_i)$ se emplea un spline cúbico natural, compuesto por polinomios $L_i(x)=a_i+b_i(x-x_i)+c_i(x-x_i)^2+d_i(x-x_i)^3$ con continuidad hasta la segunda derivada y condiciones naturales $L''(0)=L''(100)=0$ (Gentle, 2009). Se comparan la interpolación directa y la logarítmica, $L(x_i)=\ln(h_i)$, recuperando $\widehat h(x)=\exp(L(x))$, lo que garantiza positividad. La validación cruzada *leave-one-out* retira sucesivamente cada nodo interior, estima el valor omitido y calcula, para $m=99$ edades,
+
+$$RMSE=\sqrt{\frac1m\sum_i(\widehat h_i-h_i)^2},\qquad MAPE=\frac{100}{m}\sum_i\frac{|\widehat h_i-h_i|}{h_i}.$$
+
+**Integración y supervivencia.** Bajo el supuesto de que las tasas aproximan el riesgo instantáneo, $H(x)=\int_0^x\widehat h(t)dt$. Se aplica la regla compuesta de los trapecios (Gentle, 2009) sobre una grilla de paso $\Delta=0,01$ años:
+
+$$\widehat H(x_k)=\sum_{j=1}^k \frac{\widehat h(x_{j-1})+\widehat h(x_j)}{2}(x_j-x_{j-1}).$$
+
+La referencia se obtiene sumando las integrales por tramo del spline mediante `integrate()`. La función de supervivencia, distribución y densidad son, respectivamente,
+
+$$S(x)=e^{-H(x)},\quad F(x)=1-S(x),\quad f(x)=\widehat h(x)S(x).$$
+
+**Simulación y búsqueda de raíces.** Al disponer de datos hasta los 100 años, se condiciona el fallecimiento a ese dominio: $F_c(x)=F(x)/F(100)$ y $f_c(x)=f(x)/F(100)$ para $0\le x\le100$. Por la transformada inversa (Robert y Casella, 2010), para $U_i\sim\mathcal U(0,1)$ independientes,
+
+$$T_i=H^{-1}[-\ln(1-U_iF(100))].$$
+
+Se aproxima la inversa con `approxfun()` y se contrasta con bisección aplicada a $G_i(x)=H(x)+\ln(1-U_iF(100))$. La continuidad y el crecimiento estricto de $H$ garantizan una solución única para valores interiores. La bisección reduce a la mitad el intervalo inicial $[0,100]$ hasta que su semiamplitud no supera $10^{-6}$ años (Álvarez-Vaz y Bermúdez, 2026). Ambas inversiones utilizan la misma aproximación lineal de $H$ y los mismos uniformes.
+
+**Evaluación y aplicación.** Se simulan 10.000 individuos por población. Se comparan los métodos por MAE, RMSE y diferencia máxima de las edades pareadas. Se estudia la media Monte Carlo con 200 repeticiones por tamaño muestral; su error estándar es $s_T/\sqrt N$ (Fernández Casal et al., 2023). En Dinamarca, se contrasta el spline con el modelo de riesgo constante $h(x)=h_i$ para $i\le x<i+1$. La media de referencia condicional puede calcularse como $[\int_0^{100}S(x)dx-100S(100)]/F(100)$.
+
+
+{{< pagebreak >}}
+
+
+## Datos utilizados
+
+Se utilizan dos bases proporcionadas por el curso. `mx.csv` contiene 101 pares edad–mortalidad, correspondientes a edades enteras de 0 a 100 años, sin edades duplicadas ni valores faltantes. Es la base de referencia para desarrollar y contrastar los métodos. La procedencia demográfica específica de esta serie no está identificada en el archivo.
+
+`mxc_dinamarca.rds` contiene tasas centrales de mortalidad por edad, sexo y cohorte de nacimiento de Dinamarca (archivo original `mxc.txt`, última modificación: 22 de marzo de 2022). Se identifican `r nrow(cohortes_completas)` cohortes con tasas positivas y completas para hombres, mujeres y total entre 0 y 100 años. Se seleccionan 1850, 1875 y 1900, separadas por 25 años, y se analiza cada sexo por separado. Las tasas centrales se interpretan como aproximaciones del riesgo instantáneo, no como probabilidades anuales de muerte.
+
+## Resultados
+
+### Caracterización de la mortalidad
+
+```{r}
+#| label: tbl-descriptivos
+desc <- data.frame(Mínimo=min(datos$h), Q1=quantile(datos$h,.25),
+                   Mediana=median(datos$h), Media=mean(datos$h),
+                   Q3=quantile(datos$h,.75), Máximo=max(datos$h),
+                   Desvío=sd(datos$h))
+tabla(desc,"Estadísticos descriptivos de las tasas de mortalidad",digits=5)
+```
+
+```{r}
+#| label: fig-mortalidad
+#| fig-cap: "Mortalidad por edad en escala original y logarítmica. Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 2.35
+observada <- bind_rows(
+  transmute(datos,edad,valor=h,escala="Escala original"),
+  transmute(datos,edad,valor=log10(h),escala="Escala logarítmica: log10(h)")) |>
+  mutate(escala=factor(escala,levels=c("Escala original","Escala logarítmica: log10(h)")))
+ggplot(observada,aes(edad,valor)) +
+  geom_line(color=azul,linewidth=.65) + geom_point(color=azul,size=.65) +
+  facet_wrap(~escala,scales="free_y") +
+  labs(x="Edad (años)",y=NULL)
+```
+
+La media de las tasas (0,06352) supera ampliamente a la mediana (0,00775), lo que refleja su asimetría y heterogeneidad por edad. Se observa una caída pronunciada durante los primeros años, estabilidad relativa en edades intermedias y un aumento hacia la vejez. La escala logarítmica distingue mejor las variaciones de pequeña magnitud y muestra un crecimiento aproximadamente exponencial en edades adultas avanzadas. Estos estadísticos asignan igual peso a cada edad; no representan la mortalidad promedio de una población.
+
+
+{{< pagebreak >}}
+
+
+### Interpolación mediante splines cúbicos
+
+Ambos splines reproducen los nodos observados y muestran curvas muy próximas a escala global. La escala logarítmica permite apreciar mejor sus diferencias en edades de baja mortalidad. La elección del spline logarítmico se fundamenta en su positividad y se contrasta con la validación cruzada.
+
+```{r}
+#| label: fig-splines
+#| fig-cap: "Comparación de splines naturales en ambas escalas de representación. Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 2.4
+curvas_panel <- bind_rows(
+  transmute(comparacion_splines,edad,metodo,valor=h,escala="Escala original"),
+  transmute(filter(comparacion_splines,h>0),edad,metodo,valor=log10(h),
+            escala="Escala logarítmica: log10(h)")) |>
+  mutate(escala=factor(escala,levels=c("Escala original","Escala logarítmica: log10(h)")))
+ggplot(curvas_panel,aes(edad,valor,color=metodo,linetype=metodo)) +
+  geom_line(linewidth=.65) + facet_wrap(~escala,scales="free_y") +
+  scale_color_manual(values=c(Directa=rojo,Logarítmica=azul)) +
+  labs(x="Edad (años)",y=NULL,color=NULL,linetype=NULL)
+```
+
+```{r}
+#| label: tbl-loo
+tabla(loo_res |> transmute(Método=metodo,
+                              RMSE=sprintf("%.6f",RMSE),
+                              `MAPE (%)`=sprintf("%.2f",MAPE)),
+      "Validación cruzada leave-one-out (99 nodos interiores)")
+```
+
+```{r}
+#| label: fig-error-loo
+#| fig-cap: "Error relativo de interpolación por edad. Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 2.25
+ggplot(cv_largo,aes(edad,error_rel,color=metodo)) +
+  geom_line(linewidth=.6) + scale_color_manual(values=c(Directa=rojo,Logarítmica=azul)) +
+  labs(x="Edad (años)",y="Error relativo (%)",color=NULL)
+```
+
+El spline directo obtiene un RMSE de 0,006744, inferior a 0,006904 del logarítmico. Sin embargo, el MAPE se reduce de 11,38 % a 11,19 % al transformar los datos. Ningún método domina uniformemente: el error relativo varía entre edades. Se selecciona la escala logarítmica por su garantía de positividad y su desempeño relativo ligeramente favorable, sin atribuirle superioridad general.
+
+
+{{< pagebreak >}}
+
+
+### Integración numérica y distribución del tiempo hasta la muerte
+
+La regla de los trapecios aproxima el riesgo acumulado a los 100 años en `r sprintf("%.8f", H_trapecios)`, frente a `r sprintf("%.8f", H_ref)` mediante cuadratura adaptativa por tramos. Los errores absoluto y relativo son $1,91\times10^{-6}$ y $3,21\times10^{-7}$, respectivamente. Al disminuir el paso de 0,1 a 0,01 años, el error se reduce aproximadamente cien veces, de acuerdo con el orden cuadrático esperado. Se mantiene el paso de 0,01 años.
+
+```{r}
+#| label: fig-riesgo
+#| fig-cap: "Riesgo acumulado estimado mediante trapecios. Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 1.9
+ggplot(dist,aes(edad,H)) + geom_line(color=azul,linewidth=.75) +
+  labs(x="Edad (años)",y="H(x)")
+```
+
+```{r}
+#| label: fig-distribucion
+#| fig-cap: "Funciones del modelo continuo de mortalidad. Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 3.0
+dist |> select(edad,H,S,F,f) |>
+  pivot_longer(-edad,names_to="funcion",values_to="valor") |>
+  mutate(funcion=factor(funcion,levels=c("H","S","F","f"),
+            labels=c("Riesgo acumulado","Supervivencia","Distribución acumulada","Densidad"))) |>
+  ggplot(aes(edad,valor,color=funcion)) + geom_line(linewidth=.7) +
+  facet_wrap(~funcion,scales="free_y",ncol=2) +
+  scale_color_viridis_d(end=.85) + labs(x="Edad (años)",y=NULL) +
+  theme(legend.position="none")
+```
+
+El riesgo acumulado aumenta y la supervivencia disminuye, en particular durante la infancia y las edades avanzadas. La densidad muestra una elevada concentración inicial y un segundo máximo en edades avanzadas. Se estima que el 99,7367 % de los individuos fallece hasta los 100 años y el 0,2633 % sobrevive más allá de ese límite. La simulación se restringe al primer evento, evitando extrapolar la mortalidad.
+
+
+{{< pagebreak >}}
+
+
+### Simulación Monte Carlo y bisección
+
+Las edades simuladas reproducen la estructura de la densidad condicionada: concentración de fallecimientos en las primeras edades y en edades avanzadas. La distribución acumulada empírica sigue de cerca la distribución de referencia. La media simulada es `r sprintf("%.2f",mean(T_sim))` años, frente a `r sprintf("%.2f",mu_ref)` de referencia, y la mediana simulada es `r sprintf("%.2f",median(T_sim))` años. Todas estas medidas corresponden a tiempos de vida condicionados a fallecer hasta los 100 años.
+
+```{r}
+#| label: fig-histograma
+#| fig-cap: "Edades simuladas (N = 10.000) y densidad condicional de referencia (línea roja). Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 2.0
+ggplot(data.frame(T_sim),aes(T_sim)) +
+  geom_histogram(aes(y=after_stat(density)),bins=50,fill="#94A3B8",color="white") +
+  geom_line(data=dist,aes(edad,f_trunc),inherit.aes=FALSE,color=rojo,linewidth=.8) +
+  labs(x="Edad de fallecimiento",y="Densidad")
+```
+
+```{r}
+#| label: fig-ecdf
+#| fig-cap: "Distribución acumulada empírica y de referencia, condicionadas al fallecimiento hasta los 100 años. Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 2.0
+ggplot() + stat_ecdf(data=data.frame(T_sim),aes(T_sim,color="Empírica"),linewidth=.65) +
+  geom_line(data=dist,aes(edad,F_trunc,color="Referencia"),linewidth=.65,linetype="dashed") +
+  scale_color_manual(values=c(Empírica=azul,Referencia=rojo)) +
+  labs(x="Edad (años)",y="Probabilidad acumulada",color=NULL)
+```
+
+```{r}
+#| label: tbl-biseccion
+tabla(prec_sim |> transmute(MAE=sprintf("%.4e",MAE),
+                             RMSE=sprintf("%.4e",RMSE),
+                             `Error máximo`=sprintf("%.4e",Error_maximo)),
+      "Discrepancias entre inversión de grilla y bisección (años)")
+```
+
+La discrepancia máxima es de $7,45\times10^{-7}$ años, inferior a la tolerancia de bisección. Esto verifica la concordancia numérica entre las inversiones de la misma grilla; no mide el error de aproximación de la mortalidad. La inversión directa evita realizar una búsqueda iterativa por individuo, por lo que ofrece una alternativa computacionalmente más sencilla para poblaciones numerosas.
+
+
+{{< pagebreak >}}
+
+
+### Convergencia Monte Carlo
+
+Para 200 repeticiones por tamaño de población, la dispersión de las medias disminuye al aumentar $N$. El RMSE pasa de 3,55 años para $N=100$ a 0,15 años para $N=50.000$, lo que resulta consistente con la reducción del error estándar a una tasa $N^{-1/2}$. Las estimaciones se concentran alrededor de la media condicional de referencia de `r sprintf("%.2f",mu_ref)` años. La variabilidad restante corresponde al error de simulación bajo la distribución numérica adoptada.
+
+```{r}
+#| label: fig-montecarlo
+#| fig-cap: "Variabilidad de la media Monte Carlo; 200 repeticiones por tamaño. La línea roja indica la referencia. Fuente: elaboración propia a partir de mx.csv."
+#| fig-width: 7
+#| fig-height: 2.55
+ggplot(resultados_mc,aes(factor(N),media,fill=factor(N))) +
+  geom_boxplot(alpha=.8,outlier.size=.6) +
+  geom_hline(yintercept=mu_ref,color=rojo,linetype="dashed",linewidth=.7) +
+  scale_fill_viridis_d(end=.85) +
+  labs(x="Tamaño de población",y="Media de edades (años)") +
+  theme(legend.position="none")
+```
+
+### Aplicación a los datos de Dinamarca
+
+Las curvas de tasas observadas permiten examinar la evolución de la mortalidad entre las cohortes seleccionadas. La disminución de la mortalidad temprana y las diferencias en edades adultas se reflejan posteriormente en las curvas de supervivencia y los tiempos de vida simulados.
+
+```{r}
+#| label: fig-din-tasas
+#| fig-cap: "Tasas observadas por cohorte y sexo en Dinamarca. Fuente: elaboración propia con datos de mortalidad de Dinamarca."
+#| fig-width: 7
+#| fig-height: 2.4
+ggplot(din_sel,aes(edad,h,color=sexo)) + geom_line(linewidth=.65) +
+  scale_y_log10() + scale_color_manual(values=col_sexo) + facet_wrap(~año) +
+  labs(x="Edad (años)",y="Tasa (escala log)",color=NULL)
+```
+
+
+{{< pagebreak >}}
+
+
+### Dinamarca: supervivencia e indicadores demográficos
+
+En las cohortes seleccionadas, la supervivencia a edades avanzadas aumenta y la diferencia favorable a las mujeres se hace más visible en la cohorte de 1900. Se simulan 10.000 tiempos de vida por combinación de cohorte y sexo, utilizando números aleatorios comunes para comparar las representaciones de mortalidad.
+
+```{r}
+#| label: fig-din-supervivencia
+#| fig-cap: "Supervivencia sin condicionar, spline logarítmico por cohorte y sexo. Fuente: elaboración propia con datos de mortalidad de Dinamarca."
+#| fig-width: 7
+#| fig-height: 2.15
+ggplot(modelos_spline_din,aes(edad,S,color=sexo)) +
+  geom_line(linewidth=.7) + facet_wrap(~año) +
+  scale_color_manual(values=col_sexo) + labs(x="Edad (años)",y="S(x)",color=NULL)
+```
+
+```{r}
+#| label: tbl-din-indicadores
+indicadores <- resumen_din |> filter(modelo=="Spline") |>
+  transmute(Cohorte=año,Sexo=sexo,`Media MC`=Media,`Media ref.`=Media_ref,
+            Mediana,DE=Desvio,`EE MC`=EE_MC,
+            `S(65)%`=100*S65,`S(80)%`=100*S80,`S(100)%`=100*S100)
+tabla(indicadores,"Indicadores demográficos (edades condicionadas al fallecimiento hasta los 100 años, en años; supervivencia sin condicionar)",
+      fuente_din,digits=2)
+```
+
+Entre 1850 y 1900 la media simulada aumenta de 50,87 a 66,54 años en mujeres y de 50,31 a 62,60 en hombres. En 1900, la supervivencia a los 80 años alcanza 40,74 % y 25,70 %, respectivamente. Las medias simuladas se encuentran próximas a sus referencias; el error estándar Monte Carlo se sitúa entre 0,26 y 0,31 años.
+
+```{r}
+#| label: tbl-din-sensibilidad
+sensibilidad <- efecto_din |> transmute(Cohorte=año,Sexo=sexo,
+  Constante=Media_original,Spline=Media_spline,`Dif. media`=Diferencia_media,
+  MAE,`EE dif.`=EE_diferencia)
+tabla(sensibilidad,"Sensibilidad a la representación de la mortalidad (años)",fuente_din,digits=2)
+```
+
+El spline produce medias de fallecimiento entre 4,55 y 6,39 años superiores a las obtenidas bajo riesgo constante por intervalos anuales. Las diferencias pareadas superan ampliamente su error estándar Monte Carlo; reflejan sensibilidad a la representación de la mortalidad, no necesariamente una mejora del ajuste a la realidad.
+
+
+{{< pagebreak >}}
+
+
+## Discusión y alcance de los resultados
+
+La aplicación muestra la importancia de distinguir tres fuentes de discrepancia. La primera es la aproximación de la mortalidad entre edades observadas. La validación LOO no establece una superioridad uniforme del spline logarítmico, pero respalda su uso junto con la garantía matemática de positividad. Esta propiedad es relevante para construir un riesgo acumulado creciente y una distribución válida en el intervalo estudiado. La validación retira edades enteras y, por tanto, no permite comprobar directamente el comportamiento de la mortalidad a edades fraccionarias.
+
+La segunda fuente corresponde a la aproximación numérica. La integración por trapecios se aproxima estrechamente a la referencia adaptativa en la edad 100 y presenta un comportamiento de convergencia compatible con su orden teórico. La discrepancia de la bisección respecto a la inversión de la grilla está controlada por la tolerancia, pero ambas utilizan la misma discretización. No corresponde interpretar esta discrepancia como el error total de las edades simuladas frente a la distribución real. Por su parte, la inversión mediante interpolación lineal resulta una alternativa eficiente para generar poblaciones numerosas.
+
+La tercera fuente es la variabilidad Monte Carlo. El aumento del tamaño muestral reduce la dispersión de las estimaciones, pero no elimina los errores de discretización ni los derivados de la especificación de la mortalidad. En Dinamarca, las diferencias entre los modelos de riesgo constante y spline son mayores que la incertidumbre de simulación estimada. La elevada variación de la mortalidad en las primeras edades puede contribuir a esta sensibilidad: aproximar la tasa por un valor constante durante todo un año no equivale a interpolarla como una función continua. La comparación no demuestra que las edades simuladas por el spline sean más cercanas a los tiempos de vida observados, pues no se dispone de datos individuales de fallecimiento.
+
+Existen limitaciones adicionales. Las tasas centrales se utilizan como aproximaciones del riesgo instantáneo; en particular, su interpretación en edades tempranas requiere cautela. Los resultados están condicionados al fallecimiento hasta los 100 años, por lo que la media simulada no es estrictamente la esperanza de vida completa. Las cohortes danesas se seleccionaron por cobertura y comparabilidad, y las conclusiones no son generalizables a todas las cohortes o poblaciones. No se dispone de exposiciones ni conteos de defunciones para cuantificar la incertidumbre de las tasas. Los errores estándar calculados reflejan únicamente la precisión Monte Carlo bajo el modelo.
+
+## Conclusiones y futuros pasos
+
+La combinación de splines cúbicos, integración numérica, simulación Monte Carlo y bisección proporciona un procedimiento coherente para generar tiempos de vida a partir de curvas de mortalidad discretas. La transformación logarítmica garantiza tasas interpoladas positivas y presenta un desempeño relativo ligeramente favorable. La regla de los trapecios ofrece una aproximación precisa para el paso seleccionado y la bisección reproduce la inversión de la grilla dentro de la tolerancia establecida. La precisión de las medias simuladas mejora con el tamaño de la población.
+
+La aplicación a Dinamarca permite observar un aumento de los tiempos de vida entre las cohortes estudiadas, así como diferencias por sexo y sensibilidad a la representación de las tasas. Como líneas futuras se propone evaluar alternativas que respeten las tasas promedio por intervalo, estudiar la mortalidad más allá de los 100 años, incorporar exposiciones para cuantificar la incertidumbre y extender el análisis a otras cohortes. Desde el punto de vista computacional, se podría comparar la bisección con `uniroot()` y desarrollar un spline propio.
+
+
+{{< pagebreak >}}
+
+
+## Referencias bibliográficas
+
+Álvarez-Vaz, R., y Bermúdez, G. (2026). *Raíces de funciones (root finding)* [Diapositivas de clase]. Introducción a la Estadística Computacional, Licenciatura en Estadística, Universidad de la República.
+
+Fernández Casal, R., Cao, R., y Costa, J. (2023). *Técnicas de simulación y remuestreo* (edición de enero de 2023; impresión de marzo de 2025). Material bibliográfico del curso.
+
+Gentle, J. E. (2009). *Computational statistics*. Springer. https://doi.org/10.1007/978-0-387-98144-4
+
+Robert, C. P., y Casella, G. (2010). *Introducing Monte Carlo methods with R*. Springer. https://doi.org/10.1007/978-1-4419-1576-4
+
+### Datos
+
+*mx.csv* [Conjunto de datos]. Material proporcionado por el curso de Introducción a la Estadística Computacional.
+
+*Denmark, Death rates (cohort 1x1)* [Conjunto de datos, última modificación: 22 de marzo de 2022]. Archivo `mxc.txt`, versión procesada `mxc_dinamarca.rds`, proporcionado por el curso.
+
+### Software
+
+Se utilizó R y los paquetes dplyr, tidyr, ggplot2 y knitr. Se incluyen a continuación las referencias que devuelve `citation()` en el entorno de ejecución.
+
+```{r}
+#| label: referencias-software
+#| results: asis
+# Se utilizan las referencias oficiales de la versión instalada.
+for (pkg in c("R","dplyr","tidyr","ggplot2","knitr")) {
+  cita <- if (pkg=="R") citation() else citation(pkg)
+  for (i in seq_along(cita)) {
+    texto <- paste(format(cita[i],style="text"),collapse=" ")
+    cat(texto,"\n\n",sep="")
+  }
+}
+```
+
+*El apéndice de código R se entrega en un documento separado y no integra el límite de páginas del informe.*
