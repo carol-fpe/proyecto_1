@@ -920,11 +920,15 @@ Los datos disponibles comprenden edades entre 0 y 100 años. Por lo tanto, no se
 
 La probabilidad de sobrevivir más allá de los 100 años está dada por:
 
-$$P(T>100)=S(100)=e^{-H(100)}.$$
+$$
+P(T>100)=S(100)=e^{-H(100)}.
+$$
 
 Mientras que la probabilidad de fallecer dentro del dominio observado es:
 
-$$P(T\leq 100)=F(100)=1-S(100).$$
+$$
+P(T\leq 100)=F(100)=1-S(100).
+$$
 
 ```{r}
 F_max <- tail(F_g, 1)
@@ -954,15 +958,19 @@ Dado que la probabilidad de supervivencia más allá de los 100 años es reducid
 
 La función de distribución condicionada al fallecimiento hasta los 100 años se define como:
 
-$$F_{\text{trunc}}(x)
+$$
+F_{\text{trunc}}(x)
 =P(T\leq x\mid T\leq100)
 =\frac{F(x)}{F(100)},
-\qquad 0\leq x\leq100.$$
+\qquad 0\leq x\leq100.
+$$
 
 Su correspondiente función de densidad es:
 
-$$f_{\text{trunc}}(x)
-=\frac{f(x)}{F(100)}.$$
+$$
+f_{\text{trunc}}(x)
+=\frac{f(x)}{F(100)}.
+$$
 
 ```{r}
 F_trunc <- F_g / F_max
@@ -977,29 +985,41 @@ El método de la transformada inversa permite generar realizaciones de una varia
 
 Si
 
-$$U\sim\mathcal{U}(0,1),$$
+$$
+U\sim\mathcal{U}(0,1),
+$$
 
 entonces la variable aleatoria
 
-$$T=F^{-1}(U)$$
+$$
+T=F^{-1}(U)
+$$
 
 sigue la distribución $F$.
 
 En nuestro caso, considerando la distribución truncada, se tiene:
 
-$$T=F_{\text{trunc}}^{-1}(U).$$
+$$
+T=F_{\text{trunc}}^{-1}(U).
+$$
 
 Por lo tanto,
 
-$$\frac{1-e^{-H(T)}}{F(100)}=U.$$
+$$
+\frac{1-e^{-H(T)}}{F(100)}=U.
+$$
 
 Despejando el riesgo acumulado:
 
-$$H(T)=-\ln(1-UF(100)).$$
+$$
+H(T)=-\ln(1-UF(100)).
+$$
 
 Finalmente,
 
-$$T=H^{-1}\left(-\ln(1-UF(100))\right).$$
+$$
+T=H^{-1}\left(-\ln(1-UF(100))\right).
+$$
 
 Dado que la función de riesgo acumulado se obtiene mediante integración numérica y no se dispone de una expresión analítica para su inversa, se consideran dos procedimientos numéricos:
 
@@ -1016,11 +1036,13 @@ A partir de los pares $(x_i,H(x_i))$ obtenidos durante la integración numérica
 
 Para un valor $v$ comprendido entre $H(x_i)$ y $H(x_{i+1})$, la interpolación lineal proporciona:
 
-$$H^{-1}(v)\approx
+$$
+H^{-1}(v)\approx
 x_i+
 \frac{v-H(x_i)}
 {H(x_{i+1})-H(x_i)}
-(x_{i+1}-x_i).$$
+(x_{i+1}-x_i).
+$$
 
 En R, este procedimiento se implementa mediante la función `approxfun()`.
 
@@ -1086,11 +1108,15 @@ Como alternativa a la interpolación de la función inversa, se utiliza el méto
 
 Para cada realización $u_i$ de la distribución uniforme, se define la función:
 
-$$G_i(x)=H(x)+\ln(1-u_iF(100)).$$
+$$
+G_i(x)=H(x)+\ln(1-u_iF(100)).
+$$
 
 El tiempo de vida correspondiente se obtiene resolviendo:
 
-$$G_i(x)=0.$$
+$$
+G_i(x)=0.
+$$
 
 El método de bisección se fundamenta en el teorema del valor intermedio. Si una función es continua en un intervalo $[a,b]$ y presenta signos opuestos en sus extremos, existe al menos una raíz dentro de dicho intervalo.
 
@@ -1098,11 +1124,15 @@ En este caso, el riesgo acumulado es continuo y estrictamente creciente, por lo 
 
 Se considera como intervalo inicial:
 
-$$[a,b]=[0,100].$$
+$$
+[a,b]=[0,100].
+$$
 
 En cada iteración se calcula el punto medio:
 
-$$m=\frac{a+b}{2}.$$
+$$
+m=\frac{a+b}{2}.
+$$
 
 Dependiendo del signo de $G_i(m)$, se selecciona el subintervalo que contiene la raíz. El procedimiento se repite hasta alcanzar una tolerancia previamente establecida.
 
@@ -1162,12 +1192,16 @@ La tolerancia controla la precisión con la que se aproxima la raíz. En cada it
 
 Después de $k$ reducciones, la amplitud del intervalo es:
 
-$$b_k-a_k=\frac{b_0-a_0}{2^k}.$$
+$$
+b_k-a_k=\frac{b_0-a_0}{2^k}.
+$$
 
 Por lo tanto, el error máximo asociado al punto medio del intervalo es:
 
-$$|x^*-m_k|\leq
-\frac{b_0-a_0}{2^{k+1}}.$$
+$$
+|x^*-m_k|\leq
+\frac{b_0-a_0}{2^{k+1}}.
+$$
 
 #### Generación de los tiempos de vida
 
@@ -1221,7 +1255,9 @@ Para evaluar la correspondencia entre los dos procedimientos de simulación, se 
 
 Se define la diferencia absoluta individual como:
 
-$$e_i=|T_i^{\text{grilla}}-T_i^{\text{bisección}}|.$$
+$$
+e_i=|T_i^{\text{grilla}}-T_i^{\text{bisección}}|.
+$$
 
 ```{r}
 comparacion_sim <- tibble(
@@ -1239,9 +1275,13 @@ comparacion_sim <- tibble(
 
 Se consideran el error absoluto medio (MAE), la raíz del error cuadrático medio (RMSE) y el error absoluto máximo.
 
-$$MAE=\frac{1}{N}\sum_{i=1}^{N}|e_i|.$$
+$$
+MAE=\frac{1}{N}\sum_{i=1}^{N}|e_i|.
+$$
 
-$$RMSE=\sqrt{\frac{1}{N}\sum_{i=1}^{N}e_i^2}.$$
+$$
+RMSE=\sqrt{\frac{1}{N}\sum_{i=1}^{N}e_i^2}.
+$$
 
 ```{r}
 comparacion_sim |>
@@ -1460,8 +1500,10 @@ resumen_sim |>
 
 La media de los tiempos de vida simulados estima la esperanza de vida condicionada al fallecimiento hasta los 100 años:
 
-$$\widehat{\mu}_{MC}
-=\frac{1}{N}\sum_{i=1}^{N}T_i.$$
+$$
+\widehat{\mu}_{MC}
+=\frac{1}{N}\sum_{i=1}^{N}T_i.
+$$
 
 Esta medida no corresponde estrictamente a la esperanza de vida de la población completa, debido al truncamiento aplicado.
 
@@ -1469,9 +1511,11 @@ Esta medida no corresponde estrictamente a la esperanza de vida de la población
 
 La función de distribución empírica de los tiempos de vida simulados se define como:
 
-$$\widehat{F}_N(x)
+$$
+\widehat{F}_N(x)
 =\frac{1}{N}\sum_{i=1}^{N}
-\mathbb{I}(T_i\leq x).$$
+\mathbb{I}(T_i\leq x).
+$$
 
 ```{r}
 ggplot() +
@@ -1516,15 +1560,19 @@ La ley de los grandes números establece que, bajo condiciones adecuadas, la med
 
 En nuestro caso:
 
-$$\widehat{\mu}_N
+$$
+\widehat{\mu}_N
 =\frac{1}{N}\sum_{i=1}^{N}T_i
 \xrightarrow{c.s.}
-E[T\mid T\leq100].$$
+E[T\mid T\leq100].
+$$
 
 El error estándar del estimador Monte Carlo puede aproximarse mediante:
 
-$$EE(\widehat{\mu}_N)
-=\frac{s_T}{\sqrt{N}},$$
+$$
+EE(\widehat{\mu}_N)
+=\frac{s_T}{\sqrt{N}},
+$$
 
 donde $s_T$ representa el desvío estándar muestral de los tiempos de vida simulados.
 
@@ -1532,9 +1580,11 @@ donde $s_T$ representa el desvío estándar muestral de los tiempos de vida simu
 
 La esperanza de vida condicionada al fallecimiento hasta los 100 años se obtiene mediante:
 
-$$\mu_{\text{ref}}
+$$
+\mu_{\text{ref}}
 =E[T\mid T\leq100]
-=\int_0^{100}x f_{\text{trunc}}(x)\,dx.$$
+=\int_0^{100}x f_{\text{trunc}}(x)\,dx.
+$$
 
 Para calcular esta integral se reutiliza la regla compuesta de los trapecios desarrollada anteriormente.
 
@@ -1675,7 +1725,9 @@ ggplot(resumen_mc, aes(x = N, y = RMSE)) +
 
 Teóricamente, el error estándar de la media disminuye a una tasa proporcional a:
 
-$$O(N^{-1/2}).$$
+$$
+O(N^{-1/2}).
+$$
 
 Por lo tanto, se espera observar una reducción de la dispersión de las estimaciones y del RMSE al aumentar el tamaño de la población simulada, mientras el error de discretización sea despreciable frente al error Monte Carlo.
 
@@ -1775,19 +1827,25 @@ ggplot(din_sel, aes(edad, h, color = sexo)) +
 
 Para cada cohorte $c$ y sexo $s$, se interpola el logaritmo de las tasas observadas mediante un spline cúbico natural $L_{c,s}(x)$. La función de riesgo interpolada es
 
-$$\widehat h_{c,s}(x)=\exp(L_{c,s}(x)).$$
+$$
+\widehat h_{c,s}(x)=\exp(L_{c,s}(x)).
+$$
 
 Se utiliza el mismo paso de integración de 0,01 años y la función `trapecios_acum()` desarrollada anteriormente. A partir del riesgo acumulado $H_{c,s}(x)=\int_0^x\widehat h_{c,s}(u)du$ se construyen la supervivencia $S_{c,s}(x)=e^{-H_{c,s}(x)}$, la distribución $F_{c,s}(x)=1-S_{c,s}(x)$ y la densidad $f_{c,s}(x)=\widehat h_{c,s}(x)S_{c,s}(x)$.
 
 Como referencia basada en las tasas originales, se considera un segundo modelo en el que el riesgo es constante dentro de cada intervalo anual:
 
-$$h_{\mathrm{orig}}(x)=h_i,\qquad i\leq x<i+1.$$
+$$
+h_{\mathrm{orig}}(x)=h_i,\qquad i\leq x<i+1.
+$$
 
 Su riesgo acumulado se obtiene sin cuadratura numérica:
 
-$$H_{\mathrm{orig}}(x)=\sum_{j=0}^{i-1}h_j+(x-i)h_i,\qquad i=\lfloor x\rfloor,\quad x<100.$$
+$$
+H_{\mathrm{orig}}(x)=\sum_{j=0}^{i-1}h_j+(x-i)h_i,\qquad i=\lfloor x\rfloor,\quad x<100.
+$$
 
-En este modelo se emplean las tasas de las edades 0 a 99 para cubrir el intervalo \[0,100\]; la tasa de edad 100 es un nodo del spline, pero no aporta un intervalo de exposición adicional al modelo constante. Este modelo es una aproximación alternativa a partir de las tasas originales, no una distribución empírica de edades individuales de fallecimiento.
+En este modelo se emplean las tasas de las edades 0 a 99 para cubrir el intervalo [0,100]; la tasa de edad 100 es un nodo del spline, pero no aporta un intervalo de exposición adicional al modelo constante. Este modelo es una aproximación alternativa a partir de las tasas originales, no una distribución empírica de edades individuales de fallecimiento.
 
 ```{r}
 # Reutiliza trapecios_acum() y biseccion() de las secciones anteriores.
@@ -1859,11 +1917,13 @@ ggplot(modelos_spline_din, aes(edad, f_trunc, color = sexo)) +
 
 ### Simulación de las poblaciones
 
-Se utiliza el truncamiento a los 100 años para mantener la comparabilidad con la aplicación anterior. Para cada modelo, $F_{\mathrm{trunc}}(x)=F(x)/F(100)$ en \[0,100\]. La probabilidad excluida por truncamiento, $S(100)$, se informa separadamente.
+Se utiliza el truncamiento a los 100 años para mantener la comparabilidad con la aplicación anterior. Para cada modelo, $F_{\mathrm{trunc}}(x)=F(x)/F(100)$ en [0,100]. La probabilidad excluida por truncamiento, $S(100)$, se informa separadamente.
 
 Para cada cohorte y sexo se generan 10.000 tiempos de vida mediante la transformada inversa:
 
-$$T_i=H^{-1}[-\ln(1-U_i F(100))],\qquad U_i\sim\mathcal U(0,1).$$
+$$
+T_i=H^{-1}[-\ln(1-U_i F(100))],\qquad U_i\sim\mathcal U(0,1).
+$$
 
 Se utilizan los mismos números uniformes para todos los escenarios (números aleatorios comunes), lo que permite comparar los modelos de forma pareada y reducir la variabilidad de sus diferencias. Las poblaciones de distintos escenarios no son independientes entre sí; dentro de cada escenario las realizaciones son independientes.
 
@@ -1955,7 +2015,9 @@ ggplot(sim_spline_din, aes(T, color = "Empírica")) +
 
 La media de los tiempos simulados estima $E[T\mid T\leq100]$, no la esperanza de vida completa. Como referencia numérica se emplea la identidad
 
-$$E[T\mid T\leq100]=\frac{\int_0^{100}S(x)\,dx-100S(100)}{F(100)}.$$
+$$
+E[T\mid T\leq100]=\frac{\int_0^{100}S(x)\,dx-100S(100)}{F(100)}.
+$$
 
 Se obtiene también el error estándar Monte Carlo $s_T/\sqrt{N}$ y las probabilidades de supervivencia sin condicionar a los 65, 80 y 100 años directamente a partir de cada modelo.
 
@@ -2071,3 +2133,4 @@ modelos_din |>
 La comparación histórica permite estudiar cómo se modifican los tiempos de vida entre las cohortes seleccionadas y las diferencias por sexo. La comparación entre métodos numéricos permite evaluar la concordancia de las dos formas de inversión; la comparación entre representaciones de la mortalidad permite analizar la sensibilidad de la distribución a la interpolación. Ninguna de estas comparaciones establece cuál modelo describe mejor la mortalidad real entre edades enteras, porque no se dispone de observaciones individuales a esas edades.
 
 Los resultados se restringen a las cohortes seleccionadas y al intervalo de 0 a 100 años. Se supone que las tasas centrales proporcionadas aproximan el riesgo instantáneo; no se dispone de exposiciones o conteos de defunciones para cuantificar su incertidumbre. La media de los tiempos simulados es condicional al fallecimiento hasta los 100 años. Los errores e intervalos Monte Carlo describen la precisión de la simulación bajo el modelo adoptado y no deben interpretarse como intervalos de confianza de la mortalidad poblacional.
+
