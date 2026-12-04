@@ -443,9 +443,9 @@ Se aproxima la inversa con `approxfun()` y se contrasta con bisección aplicada 
 
 ## Datos utilizados
 
-Se utilizan una base teórica proporcionada por el curso de Demografía `mx.csv` la cual contiene 101 pares edad–mortalidad, correspondientes a edades enteras de 0 a 100 años, sin edades duplicadas ni valores faltantes. Es la base de referencia para desarrollar y contrastar los métodos.
+Se utilizan una base teórica proporcionada por el curso de Demografía "`mx.csv"` la cual contiene 101 pares edad–mortalidad, correspondientes a edades enteras de 0 a 100 años, sin edades duplicadas ni valores faltantes. Es la base de referencia para desarrollar y contrastar los métodos.
 
-`mxc_dinamarca.rds` , por otra parte, es una base de datos obtenida de la pagina <https://www.mortality.org/> . Esta base contiene tasas centrales de mortalidad por edad, sexo y cohorte de nacimiento de Dinamarca. Se identifican `r nrow(cohortes_completas)` cohortes con tasas positivas y completas para hombres, mujeres y total entre 0 y 100 años. Se seleccionan 1850, 1875 y 1900, separadas por 25 años, y se analiza cada sexo por separado. Las tasas centrales se interpretan como aproximaciones del riesgo instantáneo, no como probabilidades anuales de muerte.
+`mxc_dinamarca.rds"` , por otra parte, es una base de datos obtenida de la pagina <https://www.mortality.org/> . Esta base contiene tasas centrales de mortalidad por edad, sexo y cohorte de nacimiento de Dinamarca. Se identifican `r nrow(cohortes_completas)` cohortes con tasas positivas y completas para hombres, mujeres y total entre 0 y 100 años. Se seleccionan 1850, 1875 y 1900, separadas por 25 años, y se analiza cada sexo por separado. Las tasas centrales se interpretan como aproximaciones del riesgo instantáneo, no como probabilidades anuales de muerte.
 
 ## Resultados
 
@@ -665,6 +665,8 @@ Existen limitaciones adicionales. Las tasas centrales se utilizan como aproximac
 La combinación de splines cúbicos, integración numérica, simulación Monte Carlo y bisección proporciona un procedimiento coherente para generar tiempos de vida a partir de curvas de mortalidad discretas. La transformación logarítmica garantiza tasas interpoladas positivas y presenta un desempeño relativo ligeramente favorable. La regla de los trapecios ofrece una aproximación precisa para el paso seleccionado y la bisección reproduce la inversión de la grilla dentro de la tolerancia establecida. La precisión de las medias simuladas mejora con el tamaño de la población.
 
 La aplicación a Dinamarca permite observar un aumento de los tiempos de vida entre las cohortes estudiadas, así como diferencias por sexo y sensibilidad a la representación de las tasas. Como líneas futuras se propone evaluar alternativas que respeten las tasas promedio por intervalo, estudiar la mortalidad más allá de los 100 años, incorporar exposiciones para cuantificar la incertidumbre y extender el análisis a otras cohortes. Desde el punto de vista computacional, se podría comparar la bisección con `uniroot()` y desarrollar un spline propio.
+
+Link a repositorio del proyecto en GitHub: <https://github.com/carol-fpe/proyecto_1.git>
 
 {{< pagebreak >}}
 
